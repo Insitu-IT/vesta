@@ -1,0 +1,65 @@
+name: Publish Community images
+
+'on':
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published stable tag, such as v6.3.0
+        required: true
+        type: string
+      verify_write:
+        description: Re-submit matching manifests to verify package write access
+        default: false
+        type: boolean
+
+permissions: {}
+
+jobs:
+  mirror:
+    if: >-
+      github.repository == 'Insitu-IT/vesta' &&
+      github.repository_id == '1473450314' &&
+      !github.event.repository.fork &&
+      github.event.repository.default_branch == 'main' &&
+      ((github.event_name == 'release' &&
+        github.event.release.draft == false && github.event.release.prerelease == false) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    concurrency:
+      group: community-ghcr-${{ github.event.release.tag_name || inputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Resolve the verification commit
+        id: controller
+        run: |
+          commit="$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            ref="$(git ls-remote --exit-code https://github.com/Insitu-IT/vesta.git refs/heads/main)"
+            commit="${ref%%$'\t'*}"
+          fi
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.controller.outputs.commit }}
+          persist-credentials: false
+      - name: Verify the controller checkout
+        env:
+          CONTROLLER_COMMIT: ${{ steps.controller.outputs.commit }}
+        run: test "$(git rev-parse --verify HEAD)" = "$CONTROLLER_COMMIT"
+      - name: Install OCI transport
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends skopeo
+      - name: Verify and mirror the signed Community kit
+        env:
+          VESTA_GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ulimit -c 0
+          python3 -I ci/community_ghcr.py
