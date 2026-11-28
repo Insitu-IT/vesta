@@ -14,7 +14,6 @@ var ErrUploadNotApplicable = errors.New("upload not applicable: backup uses stre
 // virtnbdbackup locally; the kubevirt executor streams from VEP 25 endpoints.
 type ExecutorIface interface {
 	StartBackup(req *models.BackupRequest) (*models.BackupProgress, error)
-	StartUpload(backupID, outputPath string) (*models.BackupProgress, error)
 	GetProgress(backupID string) *models.BackupProgress
 	CancelBackup(backupID string) error
 	ActiveJobs() []string
@@ -23,5 +22,14 @@ type ExecutorIface interface {
 	SetEventCallback(cb func(map[string]interface{}))
 }
 
+// LegacyUploadExecutor handles the deprecated path-only upload route. A
+// provider may explicitly report stream-through using ErrUploadNotApplicable.
+type LegacyUploadExecutor interface {
+	StartUpload(backupID, outputPath string) (*models.BackupProgress, error)
+}
+
 // Compile-time check: Executor implements ExecutorIface.
-var _ ExecutorIface = (*Executor)(nil)
+var (
+	_ ExecutorIface        = (*Executor)(nil)
+	_ LegacyUploadExecutor = (*Executor)(nil)
+)

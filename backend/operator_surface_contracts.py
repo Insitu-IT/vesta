@@ -2,6 +2,8 @@
 
 from copy import deepcopy
 
+from core.notification_settings import INBOX_FIELDS, SYSTEM_FIELDS
+
 
 def apply_surface_contracts(document):
     from operator_contracts import obj, nullable, page
@@ -197,22 +199,19 @@ def apply_surface_contracts(document):
         }
     )
     put("/notifications", "get", page(inbox, "notifications", paged=False))
-    prefs = dict.fromkeys(
-        (
-            "email_enabled",
-            "backup_success",
-            "backup_failure",
-            "agent_offline",
-            "storage_low",
-        ),
-        B,
-    )
+    prefs = dict.fromkeys(INBOX_FIELDS, B)
+    storage_low = {
+        **const(False),
+        "deprecated": True,
+        "description": "Storage-low email is unavailable. The setting stays false.",
+    }
+    prefs["storage_low"] = storage_low
     put("/notifications/settings", "get", obj({"settings": obj(prefs)}))
     body(
         "/notifications/settings",
         "put",
-        dict.fromkeys(prefs, JSON),
-        description="Known keys use JSON truthiness to store booleans.",
+        prefs,
+        description="Partial update. Each supplied preference must be a JSON boolean.",
     )
     for path, method in (
         ("/notifications/settings", "put"),
@@ -222,14 +221,17 @@ def apply_surface_contracts(document):
     ):
         put(path, method, ok)
     for path in ("/notifications/test", "/settings/test-email"):
-        put(path, "post", obj({"message": S, "recipient": JSON}))
+        defaults_to_user = path == "/settings/test-email"
+        put(path, "post", obj({"message": S, "recipient": S}))
         body(
             path,
             "post",
-            {"recipient": JSON},
+            {"recipient": {"type": "string", "minLength": 1}},
+            required=[] if defaults_to_user else ["recipient"],
             description=(
-                "Recipient passed through to email helper; settings test defaults to"
-                " current user email when omitted."
+                "Installation SMTP diagnostic. Omitting recipient uses the current user's email."
+                if defaults_to_user
+                else "Installation SMTP diagnostic. Supply a recipient email address."
             ),
         )
 
@@ -394,7 +396,7 @@ def apply_surface_contracts(document):
     )
     put("/schedules/{schedule_id}/grant", "delete", obj({**authority, "enabled": B}))
 
-    # Reuse already audited report list and execution item schemas without altering them.
+    # Reuse the shared report list and execution item schemas.
     reports_op = paths.get("/api/v1/reports", {}).get("get", {})
     report_list = (
         reports_op.get("responses", {})
@@ -411,16 +413,29 @@ def apply_surface_contracts(document):
             for k, v in props.items()
             if k not in ("last_run_at", "next_run_at", "created_by_user")
         }
-        put("/reports", "post", obj(create))
+        put(
+            "/reports",
+            "post",
+            obj(create, required=[k for k in create if k != "warnings"]),
+        )
         detail = {
             **props,
             "last_execution": nullable(S),
             "updated_at": T,
             "created_by_user": nullable(obj({"id": S, "username": S, "role": S})),
         }
-        put("/reports/{report_id}", "get", obj(detail))
+        put(
+            "/reports/{report_id}",
+            "get",
+            obj(detail, required=[k for k in detail if k != "warnings"]),
+        )
         update = {k: v for k, v in create.items() if k != "created_at"}
-        put("/reports/{report_id}", "put", obj({**update, "updated_at": T}))
+        update["updated_at"] = T
+        put(
+            "/reports/{report_id}",
+            "put",
+            obj(update, required=[k for k in update if k != "warnings"]),
+        )
     put("/reports/{report_id}", "delete", message)
     generated = {
         "execution_id": S,
@@ -475,24 +490,62 @@ def apply_surface_contracts(document):
         )
 
     legacy_settings = free(
-        "Legacy settings are keyed by arbitrary database setting names; values decode"
-        " according to each stored value_type.",
+        "Legacy settings are keyed by arbitrary database setting names. Notification"
+        " preferences and the non-secret SMTP fields used by the Settings page show"
+        " effective values. V3-owned keys and SMTP password values are omitted."
+        " Other fields decode according to their stored types when possible.",
         mapping=True,
     )
+    system_prefs = dict.fromkeys(SYSTEM_FIELDS, B)
+    system_prefs["notify_storage_low"] = storage_low
     put("/settings", "get", obj({"settings": legacy_settings}))
     put("/settings", "put", obj({"message": S, "updated_count": INTEGER}))
     op = paths.get("/api/v1/settings", {}).get("put")
     if op:
+        patch = obj(system_prefs, required=[], extra=True)
+        patch["description"] = (
+            "Partial update. Each supplied notification preference must be a JSON"
+            " boolean. When both names for a preference are supplied, they must agree."
+            " Legacy boolean and integer values accept recognized text forms."
+            " V3-owned settings and credentials require PUT /api/v1/settings/v3."
+        )
+        patch["x-open-schema-reason"] = (
+            "Other legacy key types depend on stored definitions."
+        )
         op["requestBody"] = {
             "required": True,
-            "content": {"application/json": {"schema": deepcopy(legacy_settings)}},
+            "content": {"application/json": {"schema": patch}},
         }
     put(
         "/settings/{setting_id}",
         "put",
-        obj({"message": S, "setting": obj({"id": S, "key": S, "value": nullable(S)})}),
+        obj(
+            {
+                "message": S,
+                "setting": obj(
+                    {
+                        "id": S,
+                        "key": S,
+                        "value": {
+                            **nullable(S),
+                            "description": "SMTP password inputs have no value readback.",
+                        },
+                    }
+                ),
+            }
+        ),
     )
-    body("/settings/{setting_id}", "put", {"value": JSON})
+    body(
+        "/settings/{setting_id}",
+        "put",
+        {"value": JSON},
+        description=(
+            "For a notification preference record, value must be a JSON boolean."
+            " Storage-low email is unavailable. Legacy boolean and integer values"
+            " accept recognized text forms. V3-owned settings and credentials require"
+            " PUT /api/v1/settings/v3."
+        ),
+    )
     put(
         "/settings/test-s3",
         "post",

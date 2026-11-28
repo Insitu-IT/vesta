@@ -28,6 +28,30 @@ The offline report identifies the local client. The second command reads the dep
 
 For a cluster-side health check, run `./vesta status` with the accepted site manifest. For a **fresh installation**, `./vesta plan` shows the selected images and stages, and `./vesta check` checks prerequisites before `./vesta install`. [Site manifest guide](../packaging/okd/runbooks/site-manifest.md)
 
+For automation that selects commands, read `vesta-cli discover` locally. An operation can carry `lifecycle.guidance` and an explicit replacement. A parameter can be deprecated even when its operation is current. Check `vesta-cli reports capabilities` on the actual installation before submitting a report definition.
+
+## Migrate direct Vesta Agent HTTP clients
+
+Vesta 6.3 deprecates the agent's `GET /api/vms`, `GET /api/vms/discover`,
+`GET /api/vms/{name}`, `POST /api/backups/{id}/upload`,
+`GET /api/backups/{id}/stream`, and `GET /api/restores/{id}/stream`. Mounted routes send `Deprecation` and link to the
+migration guide, including when a request is refused. They remain available
+for compatibility in 6.3. [API deprecation guide](https://vestabackup.com/docs/api/guide/#deprecated-operations)
+
+- Read inventory from the server with `vesta-cli agents list-vms` or the server
+  `GET /api/v1/vms` and `GET /api/v1/vms/{vm_id}` routes. Use the server's VM ID.
+  The console discovers enrolled VM inventory from authenticated agent updates.
+- Follow backups and restores with the server's resource reads, or use the
+  agent's authenticated JSON polling routes `GET /api/backups/{id}` and
+  `GET /api/restores/{id}` when operating a supported controller integration.
+- Submit new work through the server and use a matched Vesta Agent. The
+  controller and agent handle authenticated storage and publication. A local
+  path alone cannot authorize a native backup upload.
+
+Agent enrollment, mTLS, diagnostic health, `/api/version` capability checks,
+transaction callbacks, and retained job journals continue to serve matched
+controller installations.
+
 ## Track one requested change
 
 For a command that needs an idempotency key, generate and save one **before** sending the request. Bind that ID to the target, action and parameters in your job record.

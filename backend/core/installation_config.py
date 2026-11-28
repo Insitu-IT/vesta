@@ -13,7 +13,7 @@ RESERVED_RECOVERY_SETTINGS = (
 )
 
 
-def read_configuration(db, model, key=None):
+def read_configuration(db, model, key=None, *, category=None):
     """Return plain rows only; never elevate or flush the caller's ORM session.
 
     The allowlist is the configuration domain, not an arbitrary privileged SQL
@@ -31,6 +31,10 @@ def read_configuration(db, model, key=None):
     )
     if key is not None:
         statement = statement.where(model.__table__.c.key == key)
+    if category is not None:
+        if model is not SystemSettings:
+            raise ValueError("Configuration category requires system settings")
+        statement = statement.where(model.__table__.c.category == category)
     engine = db.get_bind()
     if engine.dialect.name != "postgresql":
         # SQLite's in-memory test database may share one physical connection.

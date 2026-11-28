@@ -16,6 +16,7 @@ import logging
 
 from config import settings
 from core import metrics as prom
+from core.api_lifecycle import add_lifecycle_headers
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +143,8 @@ def setup_cors(app):
         ],
         expose_headers=[
             "Content-Disposition",
+            "Deprecation",
+            "Link",
             "X-Request-ID",
             "Idempotency-Key",
             "Idempotency-Replayed",
@@ -241,6 +244,7 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
 
         # Add request ID to response headers
         response.headers["X-Request-ID"] = request_id
+        add_lifecycle_headers(request, response)
 
         return response
 

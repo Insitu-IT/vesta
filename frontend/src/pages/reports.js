@@ -1,405 +1,410 @@
 /**
- * Reports Page
- * Generate and download reports
+ * Report definitions and on-demand generation.
  */
 import { apiClient } from '../api/client.js';
 import { escapeHtml } from '../utils/security.js';
-import { formatRelativeTime, formatDate, formatSize } from '../utils/format.js';
-import { assetResolver } from '../assets/resolver.js';
+import { formatDate } from '../utils/format.js';
+
+const typeLabels = {
+    backup_summary: 'report_backup_summary',
+    vm_inventory: 'report_vm_inventory',
+    schedule_status: 'report_schedule_status',
+    failed_backups: 'report_failed_backups',
+    storage_usage: 'report_storage',
+    agent_health: 'report_agent_status',
+};
+
+const rangeLabels = {
+    today: 'range_today',
+    '7d': 'range_week',
+    '30d': 'range_month',
+    '90d': 'range_quarter',
+    '365d': 'range_year',
+    custom: 'range_custom',
+};
+
+const blockingWarnings = new Set([
+    'unsupported_report_type', 'invalid_report_date_range', 'unsupported_report_format',
+]);
 
 export class ReportsPage {
     constructor() {
         this.reports = [];
-        this.loading = false;
+        this.capabilities = null;
+        this.editing = null;
+        this.saving = false;
+    }
+
+    get canManage() {
+        return ['admin', 'operator'].includes(window.vnbui?.currentUserRole);
     }
 
     async loadData() {
-        this.loading = true;
-        try {
-            const data = await apiClient.get('/api/v1/reports');
-            this.reports = data.items || data.reports || [];
-        } catch (error) {
-            console.error('Failed to load reports:', error);
-            this.reports = [];
-        }
-        this.loading = false;
+        const [reports, capabilities] = await Promise.allSettled([
+            apiClient.get('/api/v1/reports'),
+            apiClient.get('/api/v1/report-capabilities'),
+        ]);
+        this.reports = reports.value?.items || reports.value?.reports || [];
+        this.capabilities = capabilities.value || null;
+        this.reportsFailed = reports.status === 'rejected';
     }
 
     async render() {
         const t = window.t;
         await this.loadData();
-
+        const canGenerate = this.canManage && this.capabilities;
         return `
-            <div class="page-header d-print-none">
-                <div class="container-xl">
-                    <div class="row g-2 align-items-center">
-                        <div class="col">
-                            <h2 class="page-title">
-                                <svg xmlns="http://www.w3.org/2000/svg" class="icon me-2" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none">
-                                    <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
-                                    <path d="M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2" />
-                                    <rect x="9" y="3" width="6" height="4" rx="2" />
-                                    <line x1="9" y1="12" x2="9.01" y2="12" />
-                                    <line x1="13" y1="12" x2="15" y2="12" />
-                                    <line x1="9" y1="16" x2="9.01" y2="16" />
-                                    <line x1="13" y1="16" x2="15" y2="16" />
-                                </svg>
-                                ${t('reports.page_title')}
-                            </h2>
-                            <div class="text-secondary mt-1">${t('reports.page_subtitle')}</div>
-                        </div>
-                        <div class="col-auto ms-auto d-print-none">
-                            <div class="btn-list">
-                                <button class="btn btn-primary d-none d-sm-inline-block" onclick="window.vnbui.generateReport()">
-                                    <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none">
-                                        <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
-                                        <line x1="12" y1="5" x2="12" y2="19" />
-                                        <line x1="5" y1="12" x2="19" y2="12" />
-                                    </svg>
-                                    ${t('reports.generate_report')}
-                                </button>
+            <div id="reports-page">
+                <div class="page-header d-print-none">
+                    <div class="container-xl">
+                        <div class="row g-2 align-items-center">
+                            <div class="col">
+                                <h2 class="page-title">${t('reports.page_title')}</h2>
+                                <div class="text-secondary mt-1">${t('reports.page_subtitle')}</div>
                             </div>
+                            ${canGenerate ? `
+                                <div class="col-auto">
+                                    <button class="btn btn-primary" data-report-action="create">${t('reports.generate_report')}</button>
+                                </div>
+                            ` : ''}
                         </div>
                     </div>
                 </div>
-            </div>
 
-            <div class="page-body">
-                <div class="container-xl">
-                    <div class="row row-cards">
-                        <!-- Report Types -->
-                        <div class="col-lg-3">
-                            <div class="card">
-                                <div class="card-header">
-                                    <h3 class="card-title">${t('reports.quick_reports')}</h3>
-                                </div>
-                                <div class="card-body">
-                                    <div class="list-group list-group-flush">
-                                        <a href="#" class="list-group-item list-group-item-action" onclick="window.vnbui.quickReport('backup_summary'); return false;">
-                                            <div class="row align-items-center">
-                                                <div class="col-auto">
-                                                    <span class="avatar avatar-sm bg-primary-lt">
-                                                        <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none">
-                                                            <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
-                                                            <ellipse cx="12" cy="6" rx="8" ry="3"></ellipse>
-                                                            <path d="M4 6v6a8 3 0 0 0 16 0v-6" />
-                                                            <path d="M4 12v6a8 3 0 0 0 16 0v-6" />
-                                                        </svg>
-                                                    </span>
-                                                </div>
-                                                <div class="col">
-                                                    <div class="font-weight-medium">${t('reports.report_backup_summary')}</div>
-                                                    <div class="text-secondary small">Overview of all backups</div>
-                                                </div>
-                                            </div>
-                                        </a>
-                                        <a href="#" class="list-group-item list-group-item-action" onclick="window.vnbui.quickReport('vm_inventory'); return false;">
-                                            <div class="row align-items-center">
-                                                <div class="col-auto">
-                                                    <span class="avatar avatar-sm bg-info-lt">
-                                                        <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none">
-                                                            <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
-                                                            <rect x="3" y="4" width="18" height="12" rx="1" />
-                                                            <line x1="7" y1="8" x2="10" y2="8" />
-                                                            <line x1="7" y1="12" x2="10" y2="12" />
-                                                        </svg>
-                                                    </span>
-                                                </div>
-                                                <div class="col">
-                                                    <div class="font-weight-medium">VM Inventory</div>
-                                                    <div class="text-secondary small">List of all virtual machines</div>
-                                                </div>
-                                            </div>
-                                        </a>
-                                        <a href="#" class="list-group-item list-group-item-action" onclick="window.vnbui.quickReport('schedule_status'); return false;">
-                                            <div class="row align-items-center">
-                                                <div class="col-auto">
-                                                    <span class="avatar avatar-sm bg-success-lt">
-                                                        <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none">
-                                                            <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
-                                                            <rect x="4" y="5" width="16" height="16" rx="2" />
-                                                            <line x1="16" y1="3" x2="16" y2="7" />
-                                                            <line x1="8" y1="3" x2="8" y2="7" />
-                                                            <line x1="4" y1="11" x2="20" y2="11" />
-                                                        </svg>
-                                                    </span>
-                                                </div>
-                                                <div class="col">
-                                                    <div class="font-weight-medium">Schedule Status</div>
-                                                    <div class="text-secondary small">Active backup schedules</div>
-                                                </div>
-                                            </div>
-                                        </a>
-                                        <a href="#" class="list-group-item list-group-item-action" onclick="window.vnbui.quickReport('failed_backups'); return false;">
-                                            <div class="row align-items-center">
-                                                <div class="col-auto">
-                                                    <span class="avatar avatar-sm bg-danger-lt">
-                                                        <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none">
-                                                            <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
-                                                            <path d="M12 9v2m0 4v.01" />
-                                                            <path d="M5 19h14a2 2 0 0 0 1.84 -2.75l-7.1 -12.25a2 2 0 0 0 -3.5 0l-7.1 12.25a2 2 0 0 0 1.75 2.75" />
-                                                        </svg>
-                                                    </span>
-                                                </div>
-                                                <div class="col">
-                                                    <div class="font-weight-medium">Failed Backups</div>
-                                                    <div class="text-secondary small">Backups that failed</div>
-                                                </div>
-                                            </div>
-                                        </a>
-                                        <a href="#" class="list-group-item list-group-item-action" onclick="window.vnbui.quickReport('storage_usage'); return false;">
-                                            <div class="row align-items-center">
-                                                <div class="col-auto">
-                                                    <span class="avatar avatar-sm bg-warning-lt">
-                                                        <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none">
-                                                            <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
-                                                            <path d="M4 6h16v-1a1 1 0 0 0 -1 -1h-14a1 1 0 0 0 -1 1v1z" />
-                                                            <path d="M4 6v6a1 1 0 0 0 1 1h14a1 1 0 0 0 1 -1v-6" />
-                                                            <path d="M4 12v6a1 1 0 0 0 1 1h14a1 1 0 0 0 1 -1v-6" />
-                                                        </svg>
-                                                    </span>
-                                                </div>
-                                                <div class="col">
-                                                    <div class="font-weight-medium">${t('reports.report_storage')}</div>
-                                                    <div class="text-secondary small">Backup storage statistics</div>
-                                                </div>
-                                            </div>
-                                        </a>
+                <div class="page-body">
+                    <div class="container-xl">
+                        ${!this.capabilities ? `<p class="alert alert-warning">${t('reports.capabilities_unavailable')}</p>` : ''}
+                        <div class="row row-cards">
+                            ${canGenerate ? this.renderQuickReports() : ''}
+                            <div class="${canGenerate ? 'col-lg-9' : 'col-12'}">
+                                <div class="card">
+                                    <div class="card-header">
+                                        <h3 class="card-title">${t('reports.all_reports')}</h3>
                                     </div>
+                                    ${this.renderReportTable()}
                                 </div>
-                            </div>
-                        </div>
-
-                        <!-- Report History -->
-                        <div class="col-lg-9">
-                            <div class="card">
-                                <div class="card-header">
-                                    <h3 class="card-title">${t('reports.all_reports')}</h3>
-                                </div>
-                                <div class="table-responsive">
-                                    <table class="table table-vcenter card-table table-striped">
-                                        <thead>
-                                            <tr>
-                                                <th>${t('reports.col_name')}</th>
-                                                <th>${t('reports.col_type')}</th>
-                                                <th>${t('reports.format')}</th>
-                                                <th>${t('reports.col_last_generated')}</th>
-                                                <th>${t('reports.col_status')}</th>
-                                                <th class="w-1">${t('common.actions')}</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody id="reports-table-body">
-                                            ${this.renderReportRows()}
-                                        </tbody>
-                                    </table>
-                                </div>
-                                ${this.reports.length === 0 ? this.renderEmptyState() : ''}
                             </div>
                         </div>
                     </div>
                 </div>
+                ${canGenerate ? this.renderGenerateReportModal() : ''}
             </div>
-
-            ${this.renderGenerateReportModal()}
         `;
     }
 
-    renderReportRows() {
-        const t = window.t;
-        if (this.reports.length === 0) {
-            return '';
+    afterRender() {
+        const root = document.getElementById('reports-page');
+        root.addEventListener('click', event => {
+            const button = event.target.closest('[data-report-action]');
+            if (!button) return;
+            const { reportAction, reportId, reportType } = button.dataset;
+            if (reportAction === 'create') this.openReportEditor();
+            if (reportAction === 'quick') this.quickReport(reportType);
+            if (reportAction === 'edit') this.openReportEditor(reportId);
+            if (reportAction === 'run') this.runReport(reportId);
+            if (reportAction === 'download') window.vnbui.downloadReport(reportId);
+            if (reportAction === 'delete') {
+                const report = this.reports.find(item => item.id === reportId);
+                if (report) window.vnbui.deleteReport(report.id, report.name);
+            }
+        });
+        const form = document.getElementById('report-form');
+        if (form) {
+            form.elements.report_type.addEventListener('change', () => this.updateRangeFields(form));
+            form.elements.date_range.addEventListener('change', () => this.updateRangeFields(form));
+            form.addEventListener('submit', event => {
+                event.preventDefault();
+                this.submitGenerateReport(form);
+            });
         }
+    }
 
-        return this.reports.map(report => `
+    reportType(id) {
+        return this.capabilities?.report_types.find(type => type.id === id);
+    }
+
+    typeLabel(id) {
+        const key = Object.hasOwn(typeLabels, id) ? typeLabels[id] : null;
+        return key ? window.t(`reports.${key}`) : this.reportType(id)?.label || id;
+    }
+
+    renderQuickReports() {
+        const t = window.t;
+        return `
+            <div class="col-lg-3">
+                <div class="card">
+                    <div class="card-header"><h3 class="card-title">${t('reports.quick_reports')}</h3></div>
+                    <div class="list-group list-group-flush">
+                        ${this.capabilities.report_types.map(type => `
+                            <button type="button" class="list-group-item list-group-item-action" data-report-action="quick" data-report-type="${escapeHtml(type.id)}">
+                                <div class="fw-medium">${escapeHtml(this.typeLabel(type.id))}</div>
+                                <div class="text-secondary small">${t(type.supports_date_range ? 'reports.range_week' : 'reports.snapshot')}</div>
+                            </button>
+                        `).join('')}
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    renderReportTable() {
+        const t = window.t;
+        if (this.reportsFailed || this.reports.length === 0) {
+            return `<p class="card-body text-secondary mb-0">${t(this.reportsFailed ? 'reports.load_failed' : 'reports.empty_title')}</p>`;
+        }
+        return `
+            <div class="table-responsive">
+                <table class="table table-vcenter card-table">
+                    <thead>
+                        <tr>
+                            <th>${t('reports.col_name')}</th>
+                            <th>${t('reports.col_type')}</th>
+                            <th>${t('reports.format')}</th>
+                            <th>${t('reports.col_last_generated')}</th>
+                            <th>${t('common.actions')}</th>
+                        </tr>
+                    </thead>
+                    <tbody>${this.reports.map(report => this.renderReportRow(report)).join('')}</tbody>
+                </table>
+            </div>
+        `;
+    }
+
+    renderReportRow(report) {
+        const t = window.t;
+        const id = escapeHtml(report.id);
+        const knowsType = this.reportType(report.report_type);
+        const warnings = report.warnings || [];
+        const runnable = knowsType && !warnings.some(warning => blockingWarnings.has(warning.code));
+        return `
             <tr>
                 <td>
-                    <div class="font-weight-medium">${escapeHtml(report.name || 'Untitled Report')}</div>
-                    <div class="text-secondary small">${escapeHtml(report.description || '')}</div>
+                    <div class="fw-medium">${escapeHtml(report.name)}</div>
+                    ${warnings.map(warning => `<div class="text-warning small">${escapeHtml(warning.message)}</div>`).join('')}
                 </td>
+                <td>${escapeHtml(this.typeLabel(report.report_type))}</td>
+                <td class="text-uppercase">${escapeHtml(report.format)}</td>
+                <td>${report.last_run_at ? formatDate(report.last_run_at) : '—'}</td>
                 <td>
-                    <span class="badge bg-${this.getReportTypeColor(report.report_type)}">
-                        ${escapeHtml(this.formatReportType(report.report_type))}
-                    </span>
-                </td>
-                <td>
-                    <span class="text-secondary text-uppercase">${escapeHtml(report.format || 'pdf')}</span>
-                </td>
-                <td>
-                    <div>${formatDate(report.created_at)}</div>
-                    <div class="text-secondary small">${formatRelativeTime(report.created_at)}</div>
-                </td>
-                <td>${formatSize(report.file_size)}</td>
-                <td>
-                    <div class="btn-list flex-nowrap">
-                        <button class="btn btn-sm btn-primary" onclick="window.vnbui.downloadReport('${escapeHtml(report.id)}')" title="${t('reports.download')}">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none">
-                                <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
-                                <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2" />
-                                <polyline points="7 11 12 16 17 11" />
-                                <line x1="12" y1="4" x2="12" y2="16" />
-                            </svg>
-                        </button>
-                        <button class="btn btn-sm btn-ghost-danger" onclick="window.vnbui.deleteReport('${escapeHtml(report.id)}', '${escapeHtml(report.name)}')" title="${t('reports.delete_report')}">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none">
-                                <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
-                                <line x1="4" y1="7" x2="20" y2="7" />
-                                <line x1="10" y1="11" x2="10" y2="17" />
-                                <line x1="14" y1="11" x2="14" y2="17" />
-                                <path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12" />
-                                <path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3" />
-                            </svg>
-                        </button>
+                    <div class="btn-list">
+                        <button class="btn btn-sm btn-primary" data-report-action="download" data-report-id="${id}">${t('reports.download')}</button>
+                        ${this.canManage && this.capabilities ? `
+                            ${runnable ? `<button class="btn btn-sm" data-report-action="run" data-report-id="${id}">${t('reports.generate_button')}</button>` : ''}
+                            <button class="btn btn-sm" data-report-action="edit" data-report-id="${id}">${t('reports.edit')}</button>
+                        ` : ''}
+                        ${this.canManage ? `<button class="btn btn-sm btn-ghost-danger" data-report-action="delete" data-report-id="${id}">${t('reports.delete_report')}</button>` : ''}
                     </div>
                 </td>
             </tr>
-        `).join('');
-    }
-
-    renderEmptyState() {
-        const t = window.t;
-        return `
-            <div class="empty">
-                <div class="empty-img">
-                    <div class="empty-icon">${assetResolver.inlineSvg('empty-state', { class: 'icon icon-lg text-secondary', width: 120, height: 120 })}</div>
-                </div>
-                <p class="empty-title">${t('reports.empty_title')}</p>
-                <p class="empty-subtitle text-secondary">
-                    ${t('reports.empty_subtitle')}
-                </p>
-            </div>
         `;
     }
 
     renderGenerateReportModal() {
         const t = window.t;
         return `
-            <div class="modal modal-blur fade" id="modal-generate-report" tabindex="-1" role="dialog" aria-hidden="true">
-                <div class="modal-dialog modal-lg modal-dialog-centered" role="document">
+            <div class="modal modal-blur fade" id="modal-generate-report" tabindex="-1" aria-labelledby="report-modal-title" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered">
                     <div class="modal-content">
                         <div class="modal-header">
-                            <h5 class="modal-title">${t('reports.generate_title')}</h5>
-                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                            <h5 class="modal-title" id="report-modal-title">${t('reports.generate_title')}</h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="${t('common.cancel')}"></button>
                         </div>
-                        <div class="modal-body">
-                            <div class="mb-3">
-                                <label class="form-label required">${t('reports.report_type')}</label>
-                                <select class="form-select" id="report-type">
-                                    <option value="backup_summary">${t('reports.report_backup_summary')}</option>
-                                    <option value="vm_inventory">VM Inventory</option>
-                                    <option value="schedule_status">Schedule Status</option>
-                                    <option value="failed_backups">Failed Backups</option>
-                                    <option value="storage_usage">${t('reports.report_storage')}</option>
-                                    <option value="agent_health">${t('reports.report_agent_status')}</option>
-                                    <option value="custom">Custom Report</option>
+                        <form id="report-form">
+                            <div class="modal-body">
+                                <p id="report-configuration-help" class="text-secondary" hidden></p>
+                                <label class="form-label" for="report-name">${t('reports.col_name')}</label>
+                                <input type="text" class="form-control mb-3" id="report-name" name="name" maxlength="234">
+                                <label class="form-label" for="report-type">${t('reports.report_type')}</label>
+                                <select class="form-select mb-3" id="report-type" name="report_type" required>
+                                    <option value="" disabled>${t('reports.choose_type')}</option>
+                                    ${this.capabilities.report_types.map(type => `<option value="${escapeHtml(type.id)}">${escapeHtml(this.typeLabel(type.id))}</option>`).join('')}
                                 </select>
-                            </div>
-
-                            <div class="row">
-                                <div class="col-md-6">
-                                    <div class="mb-3">
-                                        <label class="form-label required">${t('reports.date_range')}</label>
-                                        <select class="form-select" id="report-date-range">
-                                            <option value="today">Today</option>
-                                            <option value="week">${t('reports.range_week')}</option>
-                                            <option value="month" selected>${t('reports.range_month')}</option>
-                                            <option value="quarter">${t('reports.range_quarter')}</option>
-                                            <option value="year">Last 365 days</option>
-                                            <option value="custom">Custom Range</option>
-                                        </select>
+                                <div id="report-date-fields">
+                                    <label class="form-label" for="report-date-range">${t('reports.date_range')}</label>
+                                    <select class="form-select mb-3" id="report-date-range" name="date_range">
+                                        <option value="" disabled>${t('reports.choose_range')}</option>
+                                        ${this.capabilities.date_ranges.map(token => `
+                                            <option value="${escapeHtml(token)}">${escapeHtml(Object.hasOwn(rangeLabels, token) ? t(`reports.${rangeLabels[token]}`) : token)}</option>
+                                        `).join('')}
+                                    </select>
+                                    <div class="row" id="custom-date-range" hidden>
+                                        <div class="col-md-6">
+                                            <label class="form-label" for="report-start-date">${t('reports.start_date')}</label>
+                                            <input type="text" class="form-control mb-3" id="report-start-date" name="start_date" placeholder="YYYY-MM-DD">
+                                        </div>
+                                        <div class="col-md-6">
+                                            <label class="form-label" for="report-end-date">${t('reports.end_date')}</label>
+                                            <input type="text" class="form-control mb-3" id="report-end-date" name="end_date" placeholder="YYYY-MM-DD">
+                                        </div>
                                     </div>
                                 </div>
-                                <div class="col-md-6">
-                                    <div class="mb-3">
-                                        <label class="form-label required">${t('reports.format')}</label>
-                                        <select class="form-select" id="report-format">
-                                            <option value="pdf">${t('reports.format_pdf')}</option>
-                                            <option value="csv">${t('reports.format_csv')}</option>
-                                            <option value="json">${t('reports.format_json')}</option>
-                                            <option value="html">HTML</option>
-                                        </select>
-                                    </div>
-                                </div>
+                                <p class="text-secondary" id="report-snapshot-info" hidden>${t('reports.snapshot_help')}</p>
+                                <label class="form-label" for="report-format">${t('reports.format')}</label>
+                                <select class="form-select mb-3" id="report-format" name="format" required>
+                                    <option value="" disabled>${t('reports.choose_format')}</option>
+                                    ${this.capabilities.formats.map(format => `<option value="${escapeHtml(format)}">${escapeHtml(format.toUpperCase())}</option>`).join('')}
+                                </select>
+                                <label class="form-check" id="report-clear-delivery" hidden>
+                                    <input class="form-check-input" type="checkbox" name="clear_delivery">
+                                    <span class="form-check-label">${t('reports.clear_delivery')}</span>
+                                </label>
                             </div>
-
-                            <div class="mb-3" id="custom-date-range" style="display: none;">
-                                <div class="row">
-                                    <div class="col-md-6">
-                                        <label class="form-label">Start Date</label>
-                                        <input type="date" class="form-control" id="report-start-date">
-                                    </div>
-                                    <div class="col-md-6">
-                                        <label class="form-label">End Date</label>
-                                        <input type="date" class="form-control" id="report-end-date">
-                                    </div>
-                                </div>
+                            <div class="modal-footer">
+                                <button type="button" class="btn" data-bs-dismiss="modal">${t('common.cancel')}</button>
+                                <button type="submit" id="report-submit" class="btn btn-primary">${t('reports.generate_button')}</button>
                             </div>
-
-                            <div class="mb-3">
-                                <label class="form-label">Report Name</label>
-                                <input type="text" class="form-control" id="report-name" placeholder="Auto-generated based on type and date">
-                            </div>
-
-                            <div class="mb-3">
-                                <label class="form-label">Additional Options</label>
-                                <div class="form-check">
-                                    <input class="form-check-input" type="checkbox" id="report-include-charts" checked>
-                                    <label class="form-check-label" for="report-include-charts">
-                                        Include charts and visualizations
-                                    </label>
-                                </div>
-                                <div class="form-check">
-                                    <input class="form-check-input" type="checkbox" id="report-include-details">
-                                    <label class="form-check-label" for="report-include-details">
-                                        Include detailed records
-                                    </label>
-                                </div>
-                                <div class="form-check">
-                                    <input class="form-check-input" type="checkbox" id="report-compress">
-                                    <label class="form-check-label" for="report-compress">
-                                        Compress report (ZIP)
-                                    </label>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="modal-footer">
-                            <button type="button" class="btn" data-bs-dismiss="modal">${t('common.cancel')}</button>
-                            <button type="button" class="btn btn-primary" onclick="window.vnbui.submitGenerateReport()">
-                                <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none">
-                                    <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
-                                    <path d="M14 3v4a1 1 0 0 0 1 1h4" />
-                                    <path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2z" />
-                                </svg>
-                                ${t('reports.generate_button')}
-                            </button>
-                        </div>
+                        </form>
                     </div>
                 </div>
             </div>
         `;
     }
 
-    getReportTypeColor(type) {
-        const colors = {
-            'backup_summary': 'primary',
-            'vm_inventory': 'info',
-            'schedule_status': 'success',
-            'failed_backups': 'danger',
-            'storage_usage': 'warning',
-            'agent_health': 'purple'
-        };
-        return colors[type] || 'secondary';
+    async openReportEditor(reportId) {
+        const t = window.t;
+        try {
+            const report = reportId ? await apiClient.get(`/api/v1/reports/${encodeURIComponent(reportId)}`) : null;
+            const form = document.getElementById('report-form');
+            if (!form) return;
+            this.editing = report;
+            form.reset();
+            const { elements } = form;
+            const filters = report?.filters || {};
+            const legacyRange = this.capabilities.date_range_aliases?.[filters.date_range];
+            elements.report_type.value = report?.report_type ?? this.capabilities.report_types[0]?.id;
+            elements.format.value = report?.format ?? 'pdf';
+            elements.name.value = report?.name ?? '';
+            elements.date_range.value = legacyRange ?? filters.date_range ?? this.capabilities.default_date_range;
+            if (report?.warnings?.some(warning => warning.code === 'invalid_report_date_range')) {
+                elements.date_range.value = '';
+            }
+            if (filters.date_range === 'custom') {
+                elements.start_date.value = filters.start_date || '';
+                elements.end_date.value = filters.end_date || '';
+            }
+            document.getElementById('report-modal-title').textContent = t(report ? 'reports.edit' : 'reports.generate_title');
+            document.getElementById('report-submit').textContent = t(report ? 'common.save' : 'reports.generate_button');
+            const help = document.getElementById('report-configuration-help');
+            help.textContent = (report?.warnings || []).map(warning => warning.message).join(' ');
+            help.hidden = !help.textContent;
+            document.getElementById('report-clear-delivery').hidden = !(report?.schedule || report?.recipients?.length);
+            this.updateRangeFields(form);
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('modal-generate-report')).show();
+        } catch (error) {
+            window.vnbui.showToast(t('reports.load_failed_detail', { error: error.message }), 'error');
+        }
     }
 
-    formatReportType(type) {
-        const types = {
-            'backup_summary': 'Backup Summary',
-            'vm_inventory': 'VM Inventory',
-            'schedule_status': 'Schedule Status',
-            'failed_backups': 'Failed Backups',
-            'storage_usage': 'Storage Usage',
-            'agent_health': 'Agent Health'
-        };
-        return types[type] || type;
+    updateRangeFields(form) {
+        const { report_type, date_range, start_date, end_date } = form.elements;
+        const type = this.reportType(report_type.value);
+        const ranged = type?.supports_date_range === true;
+        const custom = ranged && date_range.value === 'custom';
+        document.getElementById('report-date-fields').hidden = !ranged;
+        document.getElementById('report-snapshot-info').hidden = !type || ranged;
+        document.getElementById('custom-date-range').hidden = !custom;
+        date_range.required = ranged;
+        start_date.required = custom;
+        end_date.required = custom;
     }
 
+    readFilters(form) {
+        const original = this.editing?.filters;
+        const filters = original && typeof original === 'object' && !Array.isArray(original) ? { ...original } : {};
+        const { report_type, date_range, start_date, end_date } = form.elements;
+        if (!this.reportType(report_type.value)?.supports_date_range) {
+            delete filters.date_range;
+            delete filters.start_date;
+            delete filters.end_date;
+            return filters;
+        }
+        filters.date_range = date_range.value;
+        if (filters.date_range !== 'custom') {
+            delete filters.start_date;
+            delete filters.end_date;
+            return filters;
+        }
+        filters.start_date = start_date.value.trim();
+        const end = end_date.value.trim();
+        // API boundaries are inclusive timestamps. Expand newly entered calendar
+        // dates to include the full UTC day while preserving stored boundaries.
+        filters.end_date = end !== original?.end_date && /^\d{4}-\d{2}-\d{2}$/.test(end)
+            ? `${end}T23:59:59.999999Z` : end;
+        return filters;
+    }
+
+    async submitGenerateReport(form) {
+        if (!form.reportValidity() || this.saving) return;
+        const t = window.t;
+        const editing = this.editing;
+        this.saving = true;
+        const button = document.getElementById('report-submit');
+        button.disabled = true;
+        try {
+            const { name, report_type, format, clear_delivery } = form.elements;
+            const payload = { report_type: report_type.value, format: format.value, filters: this.readFilters(form) };
+            payload.name = name.value.trim() || this.defaultName(payload.report_type);
+            if (editing) {
+                if (clear_delivery.checked) Object.assign(payload, { schedule: null, recipients: [] });
+                await apiClient.put(`/api/v1/reports/${encodeURIComponent(editing.id)}`, payload);
+                window.vnbui.showToast(t('reports.saved'), 'success');
+            } else {
+                const report = await apiClient.post('/api/v1/reports', payload);
+                await this.generateAndDownload(report.id);
+            }
+            const modal = document.getElementById('modal-generate-report');
+            modal.addEventListener('hidden.bs.modal', () => window.vnbui.refreshPage(), { once: true });
+            bootstrap.Modal.getInstance(modal).hide();
+        } catch (error) {
+            window.vnbui.showToast(t(editing ? 'reports.save_failed' : 'reports.generate_failed', { error: error.message }), 'error');
+        } finally {
+            button.disabled = false;
+            this.saving = false;
+        }
+    }
+
+    defaultName(type) {
+        return `${this.typeLabel(type)} - ${new Date().toISOString().split('T')[0]}`;
+    }
+
+    async quickReport(type) {
+        const capability = this.reportType(type);
+        if (!capability || this.saving) return;
+        const t = window.t;
+        this.saving = true;
+        try {
+            const filters = capability.supports_date_range ? { date_range: '7d' } : {};
+            const report = await apiClient.post('/api/v1/reports', {
+                name: this.defaultName(type), report_type: type, filters,
+            });
+            await this.generateAndDownload(report.id);
+            await window.vnbui.refreshPage();
+        } catch (error) {
+            window.vnbui.showToast(t('reports.generate_failed', { error: error.message }), 'error');
+        } finally {
+            this.saving = false;
+        }
+    }
+
+    async runReport(reportId) {
+        if (this.saving) return;
+        this.saving = true;
+        try {
+            await this.generateAndDownload(reportId);
+            await window.vnbui.refreshPage();
+        } catch (error) {
+            window.vnbui.showToast(window.t('reports.generate_failed', { error: error.message }), 'error');
+        } finally {
+            this.saving = false;
+        }
+    }
+
+    async generateAndDownload(reportId) {
+        const t = window.t;
+        window.vnbui.showToast(t('reports.generating'), 'info');
+        const execution = await apiClient.post(`/api/v1/reports/${encodeURIComponent(reportId)}/generate`);
+        if (execution.status !== 'completed') throw new Error(execution.error || t('reports.generation_incomplete'));
+        window.vnbui.showToast(t('reports.generated'), 'success');
+        await window.vnbui.downloadExecution(execution.execution_id);
+    }
 }

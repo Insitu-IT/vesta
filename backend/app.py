@@ -30,9 +30,6 @@ if settings.demo_mode and features.profile.edition != "community":
 # Offline registration is evaluated through its local advisory service. Startup
 # and loaded implementations never depend on legacy certificate readers.
 
-# Configuration refuses simulated execution in a normal installation.
-USE_REAL_BACKUP_EXECUTOR = settings.use_real_backup_executor
-
 from core.product_identity import product_name  # noqa: E402
 
 # Initialize FastAPI with the same safe public identity as the web UI.
@@ -464,14 +461,13 @@ async def startup_event():
         with scheduler_work.callback():
             scheduler_work.submit(process_file_backups)
 
-    if USE_REAL_BACKUP_EXECUTOR:
-        scheduler.add_job(
-            wake_file_backups,
-            "interval",
-            seconds=10,
-            id="managed_file_backups",
-            replace_existing=True,
-        )
+    scheduler.add_job(
+        wake_file_backups,
+        "interval",
+        seconds=10,
+        id="managed_file_backups",
+        replace_existing=True,
+    )
 
     # Recovery records are a separate bounded pass so unavailable offsite
     # metadata cannot stall the ordinary backup queue.
@@ -505,7 +501,6 @@ async def startup_event():
     queue_processor = BackupQueueProcessor(
         db_session_factory=SessionLocal,
         backup_executor=backup_executor,
-        use_real_executor=USE_REAL_BACKUP_EXECUTOR,
     )
     await queue_processor.start()
     logger.info("Backup queue processor started")
@@ -754,56 +749,11 @@ async def shutdown_event():
         raise BaseExceptionGroup("Application shutdown owner failures", failures)
 
 
-# ============================================================================
-# MOCK BACKUP EXECUTION (for development)
-# ============================================================================
-
-
-async def simulate_backup_execution(backup_id: str):
-    """Simulate backup execution with progress updates (for development)"""
-    from models import Backup
-    import random
-
-    db = SessionLocal()
-    try:
-        backup = db.query(Backup).filter(Backup.id == backup_id).first()
-        if not backup or backup.authority_kind == "scheduler":
-            return
-
-        stages = [(10, 2), (30, 3), (50, 4), (70, 5), (90, 3), (100, 1)]
-
-        for progress_value, sleep_seconds in stages:
-            await asyncio.sleep(sleep_seconds)
-            backup.progress = progress_value
-            backup.status = "running"
-            db.commit()
-            db.refresh(backup)
-
-        backup.status = "completed"
-        backup.progress = 100
-        backup.size_bytes = random.randint(1_000_000_000, 10_000_000_000)
-        backup.completed_at = datetime.utcnow()
-        db.commit()
-
-        logger.info(f"Mock backup {backup_id} completed")
-
-    except Exception as e:
-        logger.error(f"Error in mock backup {backup_id}: {e}")
-        backup = db.query(Backup).filter(Backup.id == backup_id).first()
-        if backup:
-            backup.status = "failed"
-            db.commit()
-    finally:
-        db.close()
-
-
 # Export for use by routers
 __all__ = [
     "app",
     "SessionLocal",
     "scheduler",
-    "USE_REAL_BACKUP_EXECUTOR",
-    "simulate_backup_execution",
     "calculate_next_run",
     "add_schedule_to_scheduler",
     "remove_schedule_from_scheduler",

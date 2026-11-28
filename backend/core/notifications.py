@@ -2,7 +2,7 @@
 Notification Service
 
 Handles email notifications for backup events and system alerts.
-Reads configuration from SystemSettings via settings_reader.
+Reads the effective installation email settings for each delivery decision.
 """
 
 import asyncio
@@ -19,7 +19,8 @@ from sqlalchemy.orm import Session
 
 from database import SessionLocal
 from models import Backup, Agent, NotificationLog, SystemEvent
-from .settings_reader import get_setting, get_sustained_failure_threshold
+from .notification_settings import read_notification_settings, smtp_configuration
+from .settings_reader import get_sustained_failure_threshold
 from .product_identity import product_name
 from .task_lifetime import DispatchLifetime, owned_dispatch, run_owned_worker
 
@@ -117,9 +118,8 @@ class NotificationService:
     def _prepare_stale_failure_email(self, backup, vm_name, error):
         """Read settings and build the detached sweep alert on a DB worker."""
         with SessionLocal() as db:
-            config = self._get_smtp_config(db)
-            prefs = self._get_notification_prefs(db)
-        if not config["enabled"] or not prefs["on_failure"]:
+            config, prefs = self._get_delivery_settings(db)
+        if not config["enabled"] or not prefs["notify_on_failure"]:
             return None
         recipients = self._parse_recipients(config["recipients"])
         if not recipients:
@@ -132,38 +132,9 @@ class NotificationService:
             self._build_failure_email(backup, name, error),
         )
 
-    def _get_smtp_config(self, db: Session) -> dict:
-        """Get SMTP configuration from settings"""
-        return {
-            "enabled": get_setting(
-                "notifications", "email_enabled", False, "boolean", db
-            ),
-            "server": get_setting("notifications", "smtp_server", "", "string", db),
-            "port": get_setting("notifications", "smtp_port", 587, "integer", db),
-            "username": get_setting("notifications", "smtp_username", "", "string", db),
-            "password": get_setting("notifications", "smtp_password", "", "string", db),
-            "from_email": get_setting("notifications", "smtp_from", "", "string", db),
-            "use_tls": get_setting(
-                "notifications", "smtp_use_tls", True, "boolean", db
-            ),
-            "recipients": get_setting(
-                "notifications", "notification_recipients", "", "string", db
-            ),
-        }
-
-    def _get_notification_prefs(self, db: Session) -> dict:
-        """Get notification preferences from settings"""
-        return {
-            "on_success": get_setting(
-                "notifications", "notify_on_success", False, "boolean", db
-            ),
-            "on_failure": get_setting(
-                "notifications", "notify_on_failure", True, "boolean", db
-            ),
-            "on_agent_offline": get_setting(
-                "notifications", "notify_agent_offline", True, "boolean", db
-            ),
-        }
+    def _get_delivery_settings(self, db: Session) -> tuple[dict, dict]:
+        settings = read_notification_settings(db)
+        return smtp_configuration(settings), settings
 
     def _parse_recipients(self, recipients_str: str) -> List[str]:
         """Parse comma-separated recipients into list"""
@@ -173,12 +144,9 @@ class NotificationService:
 
     def _prepare_file_backup_email(self, success, backup_id, agent_id, file_set, error):
         with SessionLocal() as db:
-            config = self._get_smtp_config(db)
-            prefs = self._get_notification_prefs(db)
-        if (
-            not config["enabled"]
-            or not prefs["on_success" if success else "on_failure"]
-        ):
+            config, prefs = self._get_delivery_settings(db)
+        preference = "notify_on_success" if success else "notify_on_failure"
+        if not config["enabled"] or not prefs[preference]:
             return None
         recipients = self._parse_recipients(config["recipients"])
         if not recipients:
@@ -240,8 +208,7 @@ class NotificationService:
             close_db = True
 
         try:
-            config = self._get_smtp_config(db)
-            prefs = self._get_notification_prefs(db)
+            config, prefs = self._get_delivery_settings(db)
 
             # Check if notifications are enabled
             if not config["enabled"]:
@@ -249,10 +216,10 @@ class NotificationService:
                 return
 
             # Check if we should send for this event type
-            if event == "success" and not prefs["on_success"]:
+            if event == "success" and not prefs["notify_on_success"]:
                 logger.debug("Notifications for backup success disabled")
                 return
-            if event == "failure" and not prefs["on_failure"]:
+            if event == "failure" and not prefs["notify_on_failure"]:
                 logger.debug("Notifications for backup failure disabled")
                 return
 
@@ -307,15 +274,14 @@ class NotificationService:
             close_db = True
 
         try:
-            config = self._get_smtp_config(db)
-            prefs = self._get_notification_prefs(db)
+            config, prefs = self._get_delivery_settings(db)
 
             # Check if notifications are enabled
             if not config["enabled"]:
                 return
 
             # Check if agent offline notifications are enabled
-            if not prefs["on_agent_offline"]:
+            if not prefs["notify_agent_offline"]:
                 return
 
             # Get recipients

@@ -152,18 +152,14 @@ async def test_stale_failure_sql_is_off_loop_but_smtp_keeps_owner_loop(
     database_threads = []
     real_log = service._log_notification
 
-    def config(_db):
+    def settings(_db):
         database_threads.append(threading.get_ident())
         return {
             "enabled": True,
             "recipients": "ops@example.invalid",
             "server": "smtp.example.invalid",
             "from_email": "vnbui@example.invalid",
-        }
-
-    def prefs(_db):
-        database_threads.append(threading.get_ident())
-        return {"on_failure": True}
+        }, {"notify_on_failure": True}
 
     def log(*args, **kwargs):
         database_threads.append(threading.get_ident())
@@ -173,8 +169,7 @@ async def test_stale_failure_sql_is_off_loop_but_smtp_keeps_owner_loop(
         assert asyncio.get_running_loop() is owner_loop
         return True
 
-    monkeypatch.setattr(service, "_get_smtp_config", config)
-    monkeypatch.setattr(service, "_get_notification_prefs", prefs)
+    monkeypatch.setattr(service, "_get_delivery_settings", settings)
     monkeypatch.setattr(service, "_log_notification", log)
     monkeypatch.setattr(service, "_send_email", send)
 
@@ -182,7 +177,7 @@ async def test_stale_failure_sql_is_off_loop_but_smtp_keeps_owner_loop(
         snapshot, vm_name="disposable-vm", error="stale"
     )
 
-    assert len(database_threads) == 3
+    assert len(database_threads) == 2
     assert all(thread != owner_thread for thread in database_threads)
     with session_factory() as check:
         assert (

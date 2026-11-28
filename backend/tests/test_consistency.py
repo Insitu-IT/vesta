@@ -15,12 +15,14 @@ Catches at test time:
 """
 
 import ast
+from importlib import import_module
 import json
 import os
 import re
 import sys
 
 import pytest
+from fastapi import APIRouter
 
 # Path setup (also in conftest.py, but explicit for standalone clarity)
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -37,12 +39,15 @@ sys.path.insert(0, os.path.join(PROJECT_DIR, "agent"))
 
 
 def _router_files():
-    """Return set of router module names from the routers/ directory."""
-    return {
-        f[:-3]
-        for f in os.listdir(ROUTERS_DIR)
-        if f.endswith(".py") and f != "__init__.py"
-    }
+    """Find modules exposing an HTTP router, including any missing from registration."""
+    modules = set()
+    for filename in os.listdir(ROUTERS_DIR):
+        if filename.endswith(".py") and filename != "__init__.py":
+            name = filename[:-3]
+            module = import_module(f"routers.{name}")
+            if any(isinstance(value, APIRouter) for value in vars(module).values()):
+                modules.add(name)
+    return modules
 
 
 def _extract_set_from_source(filepath, varname):

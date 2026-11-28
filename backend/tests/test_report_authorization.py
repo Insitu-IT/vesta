@@ -26,6 +26,7 @@ def report_http():
 @pytest.mark.parametrize(
     "method,path",
     [
+        ("GET", "/api/v1/report-capabilities"),
         ("GET", "/api/v1/reports"),
         ("GET", "/api/v1/reports/probe"),
         ("POST", "/api/v1/reports"),

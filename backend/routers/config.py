@@ -6,17 +6,42 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 from datetime import datetime
 from typing import Optional
-import json
 import logging
 
 from models import SystemSettings, User
-from deps import get_installation_admin, get_installation_db, log_activity, iso_utc
+from deps import get_installation_admin, get_installation_db, log_activity
+from core.legacy_settings import (
+    decode_legacy_value,
+    encode_legacy_value,
+    legacy_value_visible,
+    validate_legacy_key,
+)
+from core.notification_settings import (
+    CATEGORY as NOTIFICATION_CATEGORY,
+    INBOX_FIELDS,
+    SMTP_KEYS,
+    SYSTEM_FIELDS,
+    notification_patch,
+    read_notification_settings,
+    resolve_notification_settings,
+    store_notification_preferences,
+)
 from core.settings_reader import get_setting, invalidate_cache
 from core.settings_service import SettingsService, is_encryption_configured
+from routers.mail_diagnostics import send_test_email
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1", tags=["config"])
+
+# The operator UI displays these non-secret SMTP fields from the sender's settings.
+OPERATOR_MAIL_FIELDS = {
+    "smtp_server",
+    "smtp_port",
+    "smtp_from",
+    "notification_recipients",
+}
+SMTP_FIELDS = frozenset(SMTP_KEYS.values())
 
 
 @router.get("/settings")
@@ -25,25 +50,43 @@ async def get_settings(
     current_user=Depends(get_installation_admin),
     db: Session = Depends(get_installation_db),
 ):
-    """Get system settings"""
+    """Get system settings, including effective installation email preferences."""
 
     query = db.query(SystemSettings)
     if category:
         query = query.filter(SystemSettings.category == category)
 
     settings = query.all()
+    mail_settings = (
+        resolve_notification_settings(settings)
+        if category in (None, "", NOTIFICATION_CATEGORY)
+        else None
+    )
 
     result = {}
     for setting in settings:
-        parsed_value = setting.value
-        if setting.value_type == "integer" and setting.value:
-            parsed_value = int(setting.value)
-        elif setting.value_type == "boolean" and setting.value:
-            parsed_value = setting.value.lower() == "true"
-        elif setting.value_type == "json" and setting.value:
-            parsed_value = json.loads(setting.value)
+        if not legacy_value_visible(setting.key):
+            continue
+        if mail_settings is not None and setting.key in SYSTEM_FIELDS:
+            # Project any existing alias through the same effective read as its
+            # canonical key, including historical values of the inert switch.
+            result[setting.key] = mail_settings[SYSTEM_FIELDS[setting.key]]
+            continue
+        if mail_settings is not None and setting.key in OPERATOR_MAIL_FIELDS:
+            continue  # Project the effective SMTP values below.
+        result[setting.key] = decode_legacy_value(
+            setting.key, setting.value, setting.value_type
+        )
 
-        result[setting.key] = parsed_value
+    if mail_settings is not None:
+        result.update(
+            {
+                key: mail_settings[key]
+                for key in INBOX_FIELDS.values()
+                if key != "notify_storage_low"
+            }
+        )
+        result.update({key: mail_settings[key] for key in sorted(OPERATOR_MAIL_FIELDS)})
 
     return {"settings": result}
 
@@ -71,18 +114,7 @@ async def update_settings_bulk(
         "backup_storage_path": "storage",
         "min_free_space_gb": "storage",
         "email_notifications": "notifications",
-        "email_enabled": "notifications",
-        "smtp_server": "notifications",
-        "smtp_port": "notifications",
-        "smtp_username": "notifications",
-        "smtp_password": "notifications",
-        "smtp_from": "notifications",
-        "smtp_use_tls": "notifications",
         "notification_emails": "notifications",
-        "notification_recipients": "notifications",
-        "notify_on_success": "notifications",
-        "notify_on_failure": "notifications",
-        "notify_agent_offline": "notifications",
         "session_timeout_minutes": "security",
         "password_min_length": "security",
         "require_password_complexity": "security",
@@ -94,44 +126,38 @@ async def update_settings_bulk(
         "api_docs_enabled": "api",
     }
 
-    updated_count = 0
-    for key, value in settings_data.items():
-        setting = db.query(SystemSettings).filter(SystemSettings.key == key).first()
+    try:
+        for key in settings_data:
+            validate_legacy_key(key)
+        preferences = notification_patch(settings_data, SYSTEM_FIELDS)
+        other_updates = []
+        for key, value in settings_data.items():
+            if key in SYSTEM_FIELDS:
+                continue
+            query = db.query(SystemSettings).filter(SystemSettings.key == key)
+            if key in SMTP_FIELDS:
+                query = query.filter(SystemSettings.category == NOTIFICATION_CATEGORY)
+            setting = query.first()
+            if not setting:
+                category = (
+                    NOTIFICATION_CATEGORY
+                    if key in SMTP_FIELDS
+                    else KEY_CATEGORY_MAP.get(key, "general")
+                )
+                setting = SystemSettings(category=category, key=key)
+            encoded, value_type = encode_legacy_value(key, value, setting.value_type)
+            other_updates.append((setting, encoded, value_type))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
 
-        if not setting:
-            category = KEY_CATEGORY_MAP.get(key, "general")
-            value_type = "string"
-
-            if isinstance(value, bool):
-                value_type = "boolean"
-            elif isinstance(value, int):
-                value_type = "integer"
-
-            setting = SystemSettings(
-                category=category,
-                key=key,
-                value=(
-                    str(value)
-                    if not isinstance(value, bool)
-                    else ("true" if value else "false")
-                ),
-                value_type=value_type,
-                updated_by=current_user.id,
-            )
-            db.add(setting)
-        else:
-            if isinstance(value, bool):
-                setting.value = "true" if value else "false"
-            elif isinstance(value, int):
-                setting.value = str(value)
-            else:
-                setting.value = str(value)
-
-            setting.updated_by = current_user.id
-            setting.updated_at = datetime.utcnow()
-
-        updated_count += 1
-
+    store_notification_preferences(db, preferences, current_user.id)
+    for setting, value, value_type in other_updates:
+        setting.value = value
+        setting.value_type = value_type
+        setting.updated_by = current_user.id
+        setting.updated_at = datetime.utcnow()
+        db.add(setting)
+    updated_count = len(preferences) + len(other_updates)
     db.commit()
     invalidate_cache()
 
@@ -334,19 +360,31 @@ async def update_setting(
         raise HTTPException(status_code=404, detail="Setting not found")
 
     new_value = update_data.get("value")
-    if new_value is not None:
-        if setting.value_type == "integer":
-            setting.value = str(int(new_value))
-        elif setting.value_type == "boolean":
-            setting.value = "true" if new_value else "false"
-        elif setting.value_type == "json":
-            setting.value = json.dumps(new_value)
-        else:
-            setting.value = str(new_value)
+    is_notification_preference = (
+        setting.category == NOTIFICATION_CATEGORY and setting.key in SYSTEM_FIELDS
+    )
+    try:
+        validate_legacy_key(setting.key)
+        if is_notification_preference and "value" in update_data:
+            patch = notification_patch({setting.key: new_value}, SYSTEM_FIELDS)
+            store_notification_preferences(db, patch, current_user.id)
+        elif new_value is not None:
+            setting.value, setting.value_type = encode_legacy_value(
+                setting.key, new_value, setting.value_type
+            )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
 
-    setting.updated_by = current_user.id
-    setting.updated_at = datetime.utcnow()
+    if not is_notification_preference:
+        setting.updated_by = current_user.id
+        setting.updated_at = datetime.utcnow()
     db.commit()
+    invalidate_cache()
+
+    returned_value = setting.value if legacy_value_visible(setting.key) else None
+    if is_notification_preference:
+        effective = read_notification_settings(db)[SYSTEM_FIELDS[setting.key]]
+        returned_value = "true" if effective else "false"
 
     log_activity(
         db,
@@ -362,7 +400,7 @@ async def update_setting(
 
     return {
         "message": "Setting updated",
-        "setting": {"id": setting.id, "key": setting.key, "value": setting.value},
+        "setting": {"id": setting.id, "key": setting.key, "value": returned_value},
     }
 
 
@@ -372,63 +410,19 @@ async def test_email_settings(
     current_user=Depends(get_installation_admin),
     db: Session = Depends(get_installation_db),
 ):
-    """Test email settings by sending a test email"""
-
-    recipient = test_data.get("recipient", getattr(current_user, "email", None))
-    if not recipient:
-        raise HTTPException(status_code=400, detail="Recipient email required")
-
-    try:
-        from core.notifications import notification_service
-
-        config = {
-            "enabled": get_setting(
-                "notifications", "email_enabled", False, "boolean", db
-            ),
-            "server": get_setting("notifications", "smtp_server", "", "string", db),
-            "port": get_setting("notifications", "smtp_port", 587, "integer", db),
-            "username": get_setting("notifications", "smtp_username", "", "string", db),
-            "password": get_setting("notifications", "smtp_password", "", "string", db),
-            "from_email": get_setting("notifications", "smtp_from", "", "string", db),
-            "use_tls": get_setting(
-                "notifications", "smtp_use_tls", True, "boolean", db
-            ),
-        }
-
-        if not config["enabled"]:
-            raise HTTPException(
-                status_code=400, detail="Email notifications are disabled"
-            )
-        if not config["server"]:
-            raise HTTPException(status_code=400, detail="SMTP server not configured")
-        if not config["from_email"]:
-            raise HTTPException(
-                status_code=400, detail="SMTP from address not configured"
-            )
-
-        success = await notification_service._send_email(
-            subject="vnbui Email Test",
-            body=f"Test email from vnbui.\n\nSent by: {current_user.username}\nTimestamp: {iso_utc(datetime.utcnow())}",
-            recipients=[recipient],
-            config=config,
-        )
-
-        if not success:
-            raise HTTPException(status_code=500, detail="Failed to send email")
-
-        log_activity(
-            db,
-            current_user,
-            action="email_test_sent",
-            resource_type="settings",
-            resource_id="email",
-            details={"recipient": recipient},
-        )
-
-        return {"message": "Test email sent successfully", "recipient": recipient}
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=500, detail=f"Failed to send test email: {str(e)}"
-        )
+    """Send a test email using the installation's SMTP settings."""
+    recipient = await send_test_email(
+        db,
+        current_user.username,
+        test_data.get("recipient", getattr(current_user, "email", None)),
+        failure_detail="Failed to send email",
+    )
+    log_activity(
+        db,
+        current_user,
+        action="email_test_sent",
+        resource_type="settings",
+        resource_id="email",
+        details={"recipient": recipient},
+    )
+    return {"message": "Test email sent successfully", "recipient": recipient}

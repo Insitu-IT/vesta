@@ -613,44 +613,12 @@ class ProbeControls(unittest.TestCase):
 
 
 class ContractFixtures(unittest.TestCase):
-    def test_libvirt_http_contract_independent_of_generator(self):
+    def test_historical_libvirt_receipt_remains_bound_to_offline_assurance(self):
         value = json.loads(
             (ROOT / "tests/fixtures/storage-contract-v1/libvirt.json").read_text()
         )
-        backup = "22222222-2222-4222-8222-222222222224"
-        for key, path, body, response in (
-            (
-                "upload_exchange",
-                f"/api/backups/{backup}/upload",
-                "request",
-                "dispatch_ack",
-            ),
-            (
-                "local_completion_exchange",
-                f"/api/v1/agents/backups/{backup}/local-completion-proof",
-                "local_completion_proof",
-                "local_completion_ack",
-            ),
-        ):
-            exchange = value[key]
-            self.assertEqual(
-                set(exchange), {"method", "path", "body", "response_status", "response"}
-            )
-            self.assertEqual(exchange["method"], "POST")
-            self.assertEqual(exchange["path"], path)
-            self.assertEqual(exchange["response_status"], 202)
-            self.assertEqual(exchange["body"], value[body])
-            self.assertEqual(exchange["response"], value[response])
-            self.assertEqual(
-                exchange["response"]["reservation_id"],
-                value["request"]["reservation_id"],
-            )
-        self.assertEqual(value["upload_exchange"]["response"]["status"], "accepted")
-        self.assertEqual(
-            value["local_completion_exchange"]["response"]["status"],
-            "awaiting_manifest",
-        )
-        proof = value["local_completion_exchange"]["body"]
+        self.assertEqual(value["fixture_scope"], "historical-receipt-and-assurance")
+        proof = value["local_completion_proof"]
         self.assertEqual(proof["exit_code"], 0)
         self.assertIs(proof["inventory_closed"], True)
         self.assertEqual(
@@ -660,6 +628,17 @@ class ContractFixtures(unittest.TestCase):
         self.assertEqual(
             proof["domain_uuid"], value["request"]["plan"]["source"]["vm_uid"]
         )
+        self.assertEqual(
+            value["generation"]["members"][0]["local_completion_proof"], proof
+        )
+        for field in (
+            "upload_exchange",
+            "local_inventory_exchange",
+            "local_completion_exchange",
+            "local_completion_ack",
+            "dispatch_ack",
+        ):
+            self.assertNotIn(field, value)
 
     def test_canonical_mapping_is_explicit_and_hash_bound(self):
         import copy
@@ -694,8 +673,8 @@ class ContractFixtures(unittest.TestCase):
                     )
             self.assertEqual(sha(canonical(plan)), value["request"]["plan_sha256"])
 
-    def test_incremental_and_libvirt_exact_exchanges(self):
-        from storage_contract_examples import example
+    def test_incremental_and_historical_libvirt_receipt_bytes(self):
+        from tests.storage_contract_examples import example
 
         for kind in ("incremental", "libvirt"):
             value = json.loads(
@@ -744,10 +723,6 @@ class ContractFixtures(unittest.TestCase):
                 self.assertEqual(
                     value["local_completion_proof"]["inventory_sha256"],
                     sha(canonical(request["plan"]["local_inventory"])),
-                )
-                self.assertEqual(
-                    value["local_inventory_exchange"]["response"]["plan_sha256"],
-                    request["plan_sha256"],
                 )
                 self.assertIn(
                     "backup_metadata", {a["role"] for a in receipt["objects"]}

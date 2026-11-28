@@ -36,6 +36,25 @@ vesta-cli auth whoami
 
 For unattended use, point `VESTA_TOKEN_FILE` at the private token file provided for that site and role. Keep separate credentials for different API origins. Run `vesta-cli doctor` to check discovery and report which reads your identity can make.
 
+## Check reports and API compatibility
+
+To see which reports this installation can generate, run the following with your usual Vesta credentials.
+
+```sh
+vesta-cli reports capabilities
+```
+
+The response lists report types, output formats and date ranges. Its `delivery` field tells you which delivery methods the server supports.
+
+You can also check a script before connecting. The CLI bundles a description of the API it was built for. This example lists older operations and their migration guidance using `jq`.
+
+```sh
+vesta-cli discover | jq '.operations[] | select(.lifecycle) | {method, path, lifecycle}'
+vesta-cli realtime get-updates --help
+```
+
+Help also marks individual options such as the old timestamp argument for realtime updates. Supported older commands still send the request you chose. The retired unsigned S3 import reports `not_sent` and makes no request. [API migration guide](operator-api.md#deprecated-operations)
+
 ## Work with Linux file backups
 
 Use the same operator login as the console. List the sets enrolled by each host, inspect recent runs, or view schedules:

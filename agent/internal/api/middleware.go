@@ -10,8 +10,28 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"vnbui/agent/internal/metrics"
 )
+
+const legacyDeprecation = "@1795824000"
+const legacyDeprecationLink = `<https://vestabackup.com/docs/api/guide/#deprecated-operations>; rel="deprecation"; type="text/html"`
+
+func legacyOperationHeaders(routes chi.Routes) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Chi has already stripped the /api mount prefix. Use a separate
+			// route context so this lookup never changes authorization or routing.
+			path := chi.RouteContext(r.Context()).RoutePath
+			if routes.Match(chi.NewRouteContext(), r.Method, path) {
+				w.Header().Set("Deprecation", legacyDeprecation)
+				w.Header().Add("Link", legacyDeprecationLink)
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
 
 // OrchestratorKeyAuth validates the X-Orchestrator-Key header.
 func OrchestratorKeyAuth(key string) func(http.Handler) http.Handler {
@@ -74,7 +94,11 @@ func RequestLogger(next http.Handler) http.Handler {
 
 		// Wrap ResponseWriter to capture status code
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(sw, r)
+		var out http.ResponseWriter = sw
+		if flusher, ok := w.(http.Flusher); ok {
+			out = &statusFlusher{statusWriter: sw, Flusher: flusher}
+		}
+		next.ServeHTTP(out, r)
 
 		duration := time.Since(start)
 
@@ -106,4 +130,10 @@ type statusWriter struct {
 func (w *statusWriter) WriteHeader(code int) {
 	w.status = code
 	w.ResponseWriter.WriteHeader(code)
+}
+
+// Retain streaming only when the underlying transport supports flushing.
+type statusFlusher struct {
+	*statusWriter
+	http.Flusher
 }

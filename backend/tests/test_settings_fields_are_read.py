@@ -131,6 +131,17 @@ def unread_fields():
 def test_no_new_unread_settings_field():
     """The check. A field nobody reads is a name waiting to be wrongly imported."""
     unread = unread_fields()
+    # This retired switch is an input-only guard. A false value refuses startup,
+    # and the executor no longer branches on it. Verify that refusal before
+    # exempting this one name from the search for operational readers.
+    if "use_real_backup_executor" in unread:
+        import pytest
+        from pydantic import ValidationError
+        from config import Settings
+
+        with pytest.raises(ValidationError, match="normal installations require real"):
+            Settings(_env_file=None, use_real_backup_executor=False)
+        unread.remove("use_real_backup_executor")
     new = unread - KNOWN_UNREAD
     assert not new, (
         "Settings fields declared but read nowhere:\n"

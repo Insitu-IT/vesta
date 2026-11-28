@@ -9,7 +9,7 @@ Covers:
 """
 
 import uuid
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -413,8 +413,7 @@ class TestQueueProcessorBackupService:
         )
         processor = BackupQueueProcessor(
             db_session_factory=session_factory,
-            backup_executor=None,
-            use_real_executor=False,
+            backup_executor=AsyncMock(),
         )
 
         await processor._start_backup_from_queue(db_session, queue_item)
@@ -465,8 +464,7 @@ class TestQueueProcessorBackupService:
 
         processor = BackupQueueProcessor(
             db_session_factory=session_factory,
-            backup_executor=None,
-            use_real_executor=False,
+            backup_executor=AsyncMock(),
         )
 
         await processor._start_backup_from_queue(db_session, queue_item)
@@ -509,8 +507,7 @@ class TestQueueProcessorBackupService:
 
         processor = BackupQueueProcessor(
             db_session_factory=session_factory,
-            backup_executor=None,
-            use_real_executor=False,
+            backup_executor=AsyncMock(),
         )
 
         queue_id = queue_item.id

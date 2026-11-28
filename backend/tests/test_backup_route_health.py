@@ -32,7 +32,6 @@ async def test_create_backup_admission_keeps_same_app_health_responsive(monkeypa
     monkeypatch.setattr(backups.BackupService, "_create_backup_flush", blocked_create)
     monkeypatch.setattr(backups.BackupService, "get_vm_name", lambda self, _: "lab")
     monkeypatch.setattr(backups, "log_activity", lambda *args, **kwargs: None)
-    monkeypatch.setattr(backups, "USE_REAL_BACKUP_EXECUTOR", False)
     # Isolate receipt persistence, retaining the actual synchronous route and
     # blocking service call. Restricted-PG tests own admission authority proof.
     request_id = "dc074d87-a588-4b79-b5cb-fc486195b8d8"
@@ -45,12 +44,8 @@ async def test_create_backup_admission_keeps_same_app_health_responsive(monkeypa
     )
     begin = MagicMock(return_value=admission)
     monkeypatch.setattr(backups, "begin_admission", begin)
-    simulated = []
-
-    async def no_background_work(backup_id):
-        simulated.append(backup_id)
-
-    monkeypatch.setattr(backups, "simulate_backup_execution", no_background_work)
+    dispatched = MagicMock(side_effect=AssertionError("request dispatched a backup"))
+    monkeypatch.setattr(backups.backup_executor, "execute_backup_and_wait", dispatched)
     app = FastAPI()
     app.include_router(backups.router)
     app.include_router(public.router)
@@ -87,7 +82,8 @@ async def test_create_backup_admission_keeps_same_app_health_responsive(monkeypa
         assert begin.call_args.args[4] == request_id
         admission.dispatch.assert_called_once_with("backup", "backup")
         admission.finish.assert_called_once()
-        assert simulated == [], "admission must not use request-lifetime dispatch"
+        assert response.json()["executor"] == "real"
+        dispatched.assert_not_called()
 
 
 def test_manual_delete_provider_wait_keeps_same_app_health_responsive(monkeypatch):

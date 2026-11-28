@@ -233,7 +233,7 @@ async def test_scheduler_owns_monitor_until_final_phase(monkeypatch, handoff):
     monkeypatch.setattr(executor, "execute_backup", dispatch)
     for _ in range(2):
         with TenantContext(org):
-            await _run_backup_async("backup", True)
+            await _run_backup_async("backup")
         assert executor.monitoring_tasks == {}
         assert identity() == before
     assert (
@@ -560,7 +560,7 @@ async def test_scheduler_thread_dispatch_uses_application_loop_and_actor(monkeyp
 
     def callback():
         with work.callback(), TenantContext(org, actor):
-            work.submit(_run_backup_async, "backup", True)
+            work.submit(_run_backup_async, "backup")
 
     await asyncio.to_thread(callback)
     await asyncio.wait_for(entered.wait(), 2)

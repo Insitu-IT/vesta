@@ -1,8 +1,9 @@
 """
-Statistics endpoint for dashboard.
+Lifetime catalog statistics.
 """
 
 from fastapi import APIRouter, Depends
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database import get_db
@@ -16,28 +17,32 @@ router = APIRouter(prefix="/api/v1", tags=["stats"])
 async def get_stats(
     db: Session = Depends(get_db), current_user=Depends(get_current_user)
 ):
-    """Get system statistics for dashboard"""
-    total_vms = db.query(VM).filter(VM.inventory_present.is_(True)).count()
-    total_backups = db.query(Backup).count()
-    running_backups = db.query(Backup).filter(Backup.status == "running").count()
-    completed_backups = db.query(Backup).filter(Backup.status == "completed").count()
-    failed_backups = db.query(Backup).filter(Backup.status == "failed").count()
-
-    # Calculate total backup size
-    total_size = (
-        db.query(Backup)
-        .filter(Backup.status == "completed", Backup.size_bytes.isnot(None))
-        .all()
+    """Get current VM inventory and lifetime backup catalog totals."""
+    org_id = current_user.org_id
+    total_vms = (
+        db.query(VM).filter(VM.org_id == org_id, VM.inventory_present.is_(True)).count()
     )
-    total_size_bytes = sum(b.size_bytes for b in total_size if b.size_bytes)
+    completed = Backup.status == "completed"
+    total, running, successful, failed, size = (
+        db.query(
+            func.count(Backup.id),
+            func.count(Backup.id).filter(Backup.status == "running"),
+            func.count(Backup.id).filter(completed),
+            func.count(Backup.id).filter(Backup.status == "failed"),
+            func.coalesce(func.sum(Backup.size_bytes).filter(completed), 0),
+        )
+        .filter(Backup.org_id == org_id)
+        .one()
+    )
+    total_size_bytes = int(size)
 
     return {
         "vms": {"total": total_vms},
         "backups": {
-            "total": total_backups,
-            "running": running_backups,
-            "completed": completed_backups,
-            "failed": failed_backups,
+            "total": total,
+            "running": running,
+            "completed": successful,
+            "failed": failed,
         },
         "storage": {
             "total_bytes": total_size_bytes,

@@ -12,7 +12,7 @@ import logging
 import os
 from html import escape
 from abc import ABC, abstractmethod
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from reportlab.lib import colors
@@ -37,29 +37,63 @@ logger = logging.getLogger(__name__)
 REPORT_STORAGE_PATH = os.environ.get("REPORT_STORAGE_PATH", "/tmp/reports")
 
 
-def parse_date_range(filters: Dict) -> Tuple[Optional[datetime], Optional[datetime]]:
-    """Parse date range from report filters."""
-    date_range = filters.get("date_range", "30d")
-    now = datetime.utcnow()
+REPORT_MEDIA_TYPES = {
+    "pdf": "application/pdf",
+    "csv": "text/csv",
+    "json": "application/json",
+    "html": "text/html",
+}
+REPORT_FORMATS = tuple(REPORT_MEDIA_TYPES)
+DEFAULT_DATE_RANGE = "30d"
+RELATIVE_DATE_RANGES = {"7d": 7, "30d": 30, "90d": 90, "365d": 365}
+REPORT_DATE_RANGES = ("today", *RELATIVE_DATE_RANGES, "custom")
+DATE_RANGE_ALIASES = {"week": "7d", "month": "30d", "quarter": "90d", "year": "365d"}
 
-    if date_range == "7d":
-        start = now - timedelta(days=7)
-    elif date_range == "30d":
-        start = now - timedelta(days=30)
-    elif date_range == "90d":
-        start = now - timedelta(days=90)
-    elif date_range == "custom":
-        start_str = filters.get("start_date")
-        end_str = filters.get("end_date")
-        start = (
-            datetime.fromisoformat(start_str) if start_str else now - timedelta(days=30)
+
+def canonical_date_range(value: Any) -> str:
+    if isinstance(value, str):
+        token = DATE_RANGE_ALIASES.get(value, value)
+        if token in REPORT_DATE_RANGES:
+            return token
+    allowed = ", ".join(REPORT_DATE_RANGES)
+    raise ValueError(
+        f"Invalid report date range. Set filters.date_range to one of: {allowed}."
+    )
+
+
+def _parse_boundary(filters: Dict, field: str) -> datetime:
+    value = filters.get(field)
+    try:
+        if not isinstance(value, str):
+            raise ValueError
+        boundary = datetime.fromisoformat(value)
+        if boundary.tzinfo is not None:
+            boundary = boundary.astimezone(timezone.utc).replace(tzinfo=None)
+        return boundary
+    except (ValueError, OverflowError):
+        raise ValueError(
+            f"Custom report ranges require filters.{field} as an ISO 8601 date or timestamp."
+        ) from None
+
+
+def parse_date_range(filters: Dict) -> Tuple[datetime, datetime]:
+    """Resolve the inclusive UTC bounds for a range-sensitive report."""
+    if not isinstance(filters, dict):
+        raise ValueError(
+            "Report filters must be an object. Edit the report to repair its filters."
         )
-        end = datetime.fromisoformat(end_str) if end_str else now
+    token = canonical_date_range(filters.get("date_range", DEFAULT_DATE_RANGE))
+    if token == "custom":
+        start = _parse_boundary(filters, "start_date")
+        end = _parse_boundary(filters, "end_date")
+        if start > end:
+            raise ValueError("Custom report start_date must be at or before end_date.")
         return start, end
-    else:
-        start = now - timedelta(days=30)
 
-    return start, now
+    now = datetime.utcnow()
+    if token == "today":
+        return now.replace(hour=0, minute=0, second=0, microsecond=0), now
+    return now - timedelta(days=RELATIVE_DATE_RANGES[token]), now
 
 
 def format_bytes(size_bytes: Optional[int]) -> str:
@@ -170,13 +204,23 @@ def _label(key: str) -> str:
 class BaseReportGenerator(ABC):
     """Base class for all report generators."""
 
+    label: str
+    supports_date_range = False
+
     def __init__(self, report: Report, db: Session):
         self.report = report
         self.db = db
-        self.filters = report.filters or {}
-        self.start_date, self.end_date = parse_date_range(self.filters)
+        filters = report.filters if report.filters is not None else {}
+        self.start_date, self.end_date = (
+            parse_date_range(filters) if self.supports_date_range else (None, None)
+        )
         self.styles = getSampleStyleSheet()
         self._setup_custom_styles()
+
+    def period_label(self) -> str:
+        if not self.supports_date_range:
+            return "Current snapshot"
+        return f"Period: {format_datetime(self.start_date)} to {format_datetime(self.end_date)}"
 
     def _setup_custom_styles(self):
         """Set up custom paragraph styles."""
@@ -239,6 +283,10 @@ class BaseReportGenerator(ABC):
 
     def generate(self) -> Tuple[bytes, str]:
         """Generate report in specified format."""
+        if self.report.format not in REPORT_FORMATS:
+            raise ValueError(
+                f"Unsupported report format. Choose one of: {', '.join(REPORT_FORMATS)}."
+            )
         data = self.get_data()
 
         if self.report.format == "pdf":
@@ -269,8 +317,7 @@ class BaseReportGenerator(ABC):
         elements.append(Paragraph(self.get_title(), self.styles["ReportTitle"]))
         elements.append(
             Paragraph(
-                f"Generated: {format_datetime(datetime.utcnow())} | "
-                f"Period: {format_datetime(self.start_date)} to {format_datetime(self.end_date)}",
+                f"Generated: {format_datetime(datetime.utcnow())} | {self.period_label()}",
                 self.styles["ReportSubtitle"],
             )
         )
@@ -328,9 +375,6 @@ class BaseReportGenerator(ABC):
         """Generate HTML report."""
         rows_html = self.build_html_content(data)
         now = format_datetime(datetime.utcnow())
-        period = (
-            f"{format_datetime(self.start_date)} to {format_datetime(self.end_date)}"
-        )
         html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -352,7 +396,7 @@ class BaseReportGenerator(ABC):
 </head>
 <body>
   <h1>{self.get_title()}</h1>
-  <div class="meta">Generated: {now} | Period: {period}</div>
+  <div class="meta">Generated: {now} | {self.period_label()}</div>
   {rows_html}
   <footer>{escape(product_name())} Backup System</footer>
 </body>
@@ -525,6 +569,9 @@ class BaseReportGenerator(ABC):
 
 class FailedBackupsReport(BaseReportGenerator):
     """Report on failed backup jobs."""
+
+    label = "Failed Backups"
+    supports_date_range = True
 
     def get_title(self) -> str:
         return "Failed Backups Report"
@@ -706,6 +753,9 @@ class FailedBackupsReport(BaseReportGenerator):
 
 class BackupSummaryReport(BaseReportGenerator):
     """Comprehensive backup summary report."""
+
+    label = "Backup Summary"
+    supports_date_range = True
 
     def get_title(self) -> str:
         return "Backup Summary Report"
@@ -930,6 +980,8 @@ class BackupSummaryReport(BaseReportGenerator):
 class VMInventoryReport(BaseReportGenerator):
     """Report listing all VMs and their details."""
 
+    label = "VM Inventory"
+
     def get_title(self) -> str:
         return "VM Inventory Report"
 
@@ -1149,6 +1201,8 @@ class VMInventoryReport(BaseReportGenerator):
 class ScheduleStatusReport(BaseReportGenerator):
     """Report on backup schedule status."""
 
+    label = "Schedule Status"
+
     def get_title(self) -> str:
         return "Schedule Status Report"
 
@@ -1320,6 +1374,8 @@ class ScheduleStatusReport(BaseReportGenerator):
 
 class StorageUsageReport(BaseReportGenerator):
     """Report on backup storage usage."""
+
+    label = "Storage Usage"
 
     def get_title(self) -> str:
         return "Storage Usage Report"
@@ -1512,6 +1568,9 @@ class StorageUsageReport(BaseReportGenerator):
 class AgentHealthReport(BaseReportGenerator):
     """Report on agent health and status."""
 
+    label = "Agent Health"
+    supports_date_range = True
+
     def get_title(self) -> str:
         return "Agent Health Report"
 
@@ -1539,6 +1598,7 @@ class AgentHealthReport(BaseReportGenerator):
                 .filter(
                     VM.agent_id == agent.id,
                     Backup.created_at >= self.start_date,
+                    Backup.created_at <= self.end_date,
                 )
                 .all()
             )
@@ -1699,13 +1759,20 @@ class AgentHealthReport(BaseReportGenerator):
 
 # Registry of report generators
 REPORT_GENERATORS = {
-    "failed_backups": FailedBackupsReport,
     "backup_summary": BackupSummaryReport,
     "vm_inventory": VMInventoryReport,
     "schedule_status": ScheduleStatusReport,
+    "failed_backups": FailedBackupsReport,
     "storage_usage": StorageUsageReport,
     "agent_health": AgentHealthReport,
 }
+
+
+def unsupported_report_type(report_type: str) -> str:
+    return (
+        f"Vesta cannot generate report type {report_type!r}. "
+        f"Choose a supported report type: {', '.join(REPORT_GENERATORS)}."
+    )
 
 
 def generate_report(report: Report, db: Session) -> Tuple[bytes, str]:
@@ -1724,7 +1791,7 @@ def generate_report(report: Report, db: Session) -> Tuple[bytes, str]:
     """
     generator_class = REPORT_GENERATORS.get(report.report_type)
     if not generator_class:
-        raise ValueError(f"Unsupported report type: {report.report_type}")
+        raise ValueError(unsupported_report_type(report.report_type))
 
     generator = generator_class(report, db)
     return generator.generate()

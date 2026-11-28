@@ -136,11 +136,11 @@ async def test_cancelled_notification_logs_uncertain_on_caller_and_closes_owned_
     monkeypatch.setattr(module, "SessionLocal", lambda: db)
     monkeypatch.setattr(
         service,
-        "_get_smtp_config",
-        lambda db: {**config(), "enabled": True, "recipients": "test@example.invalid"},
-    )
-    monkeypatch.setattr(
-        service, "_get_notification_prefs", lambda db: {"on_agent_offline": True}
+        "_get_delivery_settings",
+        lambda db: (
+            {**config(), "enabled": True, "recipients": "test@example.invalid"},
+            {"notify_agent_offline": True},
+        ),
     )
     monkeypatch.setattr(service, "_build_agent_offline_email", lambda agent: "body")
 

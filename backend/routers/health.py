@@ -5,6 +5,8 @@ Health monitoring endpoints: agent health, heartbeat, system health, pending job
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
+from time import monotonic
+from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
 from core import metrics as prom
@@ -13,10 +15,15 @@ from core.callback_identity import (
     authenticate_callback,
     callback_worker,
 )
-from core.agent_health import assess_agent_health
+from core.agent_health import (
+    HEALTH_REASONS,
+    HEALTH_REASON_STORAGE_LOW,
+    HEALTH_REASON_STORAGE_UNKNOWN,
+    assess_agent_health,
+)
 from core.backup_event_custody import generic_event_backups
 from core.native_hold_observation import observe_native_hold
-from core.storage_hold_observation import observe_storage_hold
+from core.storage_hold_observation import observe_storage_hold, public_safety_diagnostic
 from core.storage_progress_observation import observe_storage_progress
 from core.notifications import notify_backup_failure, notify_backup_success
 from core.settings_reader import get_setting
@@ -25,7 +32,16 @@ from core.websocket import websocket_manager
 from database import get_db
 from deps import get_admin_user, get_current_user, iso_utc, verify_agent_api_key
 from fastapi import APIRouter, Depends, HTTPException, Request
-from models import VM, ActivityLog, Agent, Backup, Schedule, SystemEvent, User
+from models import (
+    VM,
+    ActivityLog,
+    Agent,
+    Backup,
+    BackupQueue,
+    Schedule,
+    SystemEvent,
+    User,
+)
 from core.vm_inventory import legacy_event_vm
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
@@ -366,9 +382,9 @@ async def prepared_receipt(
 # ============================================================================
 
 
-async def _get_agent_health_data(db: Session):
+async def _get_agent_health_data(db: Session, org_id: str):
     """Get health status of all agents (helper function)"""
-    agents = db.query(Agent).all()
+    agents = db.query(Agent).filter(Agent.org_id == org_id).all()
     now = datetime.utcnow()
     health_threshold = timedelta(minutes=5)  # Consider offline if no heartbeat in 5 min
 
@@ -394,7 +410,7 @@ async def _get_agent_health_data(db: Session):
                 "time_since_heartbeat_seconds": int(
                     time_since_heartbeat.total_seconds()
                 ),
-                "vm_count": len(agent.vms),
+                "vm_count": sum(vm.org_id == org_id for vm in agent.vms),
             }
         )
 
@@ -868,13 +884,13 @@ def _log_system_event(
 # ============================================================================
 
 
-# DEPRECATED: Use /api/v1/health instead. Will be removed in v4.0.
+# Compatibility alias for the per-agent health projection.
 @router.get("/health/agents")
 async def get_agent_health_deprecated(
     current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
-    """DEPRECATED: Use /api/v1/health instead. This endpoint will be removed in v4.0."""
-    return await _get_agent_health_data(db)
+    """Legacy per-agent health view. Use consolidated health for new clients."""
+    return await _get_agent_health_data(db, current_user.org_id)
 
 
 @router.post("/health/agents/{agent_id}/heartbeat")
@@ -1139,53 +1155,72 @@ def get_agent_pending_jobs(
     }
 
 
-# DEPRECATED: Use /api/v1/health instead. Will be removed in v4.0.
+def _public_backup_failure(backup: Backup) -> str:
+    diagnostic = public_safety_diagnostic(backup)
+    if diagnostic is not None:
+        return diagnostic["reason"].replace("_", " ").capitalize()
+    if (
+        isinstance(backup.tags, dict)
+        and backup.tags.get("error") == "pre_dispatch_refused"
+    ):
+        return "Backup refused before dispatch"
+    return "Backup failed"
+
+
 @router.get("/health/backups")
 async def get_backup_health_deprecated(
     current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
-    """DEPRECATED: Use /api/v1/health instead. This endpoint will be removed in v4.0."""
+    """Legacy backup health and recent failures view."""
     now = datetime.utcnow()
     last_24h = now - timedelta(hours=24)
     last_7d = now - timedelta(days=7)
+    org_id = current_user.org_id
+    backups = db.query(Backup).filter(Backup.org_id == org_id)
 
     # Total backups
-    total_backups = db.query(func.count(Backup.id)).scalar()
+    total_backups = backups.with_entities(func.count(Backup.id)).scalar()
 
     # Backups by status
     completed_count = (
-        db.query(func.count(Backup.id)).filter(Backup.status == "completed").scalar()
+        backups.with_entities(func.count(Backup.id))
+        .filter(Backup.status == "completed")
+        .scalar()
     )
     failed_count = (
-        db.query(func.count(Backup.id)).filter(Backup.status == "failed").scalar()
+        backups.with_entities(func.count(Backup.id))
+        .filter(Backup.status == "failed")
+        .scalar()
     )
     running_count = (
-        db.query(func.count(Backup.id)).filter(Backup.status == "running").scalar()
+        backups.with_entities(func.count(Backup.id))
+        .filter(Backup.status == "running")
+        .scalar()
     )
     pending_count = (
-        db.query(func.count(Backup.id)).filter(Backup.status == "pending").scalar()
+        backups.with_entities(func.count(Backup.id))
+        .filter(Backup.status == "pending")
+        .scalar()
     )
 
     # Recent failures (last 24h)
     recent_failures = (
-        db.query(func.count(Backup.id))
+        backups.with_entities(func.count(Backup.id))
         .filter(Backup.status == "failed", Backup.created_at >= last_24h)
         .scalar()
     )
 
     # Recent completions (last 24h)
     recent_completions = (
-        db.query(func.count(Backup.id))
+        backups.with_entities(func.count(Backup.id))
         .filter(Backup.status == "completed", Backup.created_at >= last_24h)
         .scalar()
     )
 
     # Old backups (past retention period)
-    old_backups = (
-        db.query(Backup)
-        .filter(Backup.completed_at.isnot(None), Backup.status == "completed")
-        .all()
-    )
+    old_backups = backups.filter(
+        Backup.completed_at.isnot(None), Backup.status == "completed"
+    ).all()
 
     old_backup_count = 0
     for backup in old_backups:
@@ -1196,7 +1231,7 @@ async def get_backup_health_deprecated(
 
     # Success rate (last 7 days)
     backups_7d = (
-        db.query(func.count(Backup.id))
+        backups.with_entities(func.count(Backup.id))
         .filter(
             Backup.created_at >= last_7d, Backup.status.in_(["completed", "failed"])
         )
@@ -1204,7 +1239,7 @@ async def get_backup_health_deprecated(
     )
 
     completed_7d = (
-        db.query(func.count(Backup.id))
+        backups.with_entities(func.count(Backup.id))
         .filter(Backup.created_at >= last_7d, Backup.status == "completed")
         .scalar()
     )
@@ -1215,7 +1250,7 @@ async def get_backup_health_deprecated(
 
     # Average backup size
     avg_size = (
-        db.query(func.avg(Backup.size_bytes))
+        backups.with_entities(func.avg(Backup.size_bytes))
         .filter(Backup.size_bytes.isnot(None))
         .scalar()
         or 0
@@ -1223,7 +1258,7 @@ async def get_backup_health_deprecated(
 
     # Total storage used
     total_storage = (
-        db.query(func.sum(Backup.size_bytes))
+        backups.with_entities(func.sum(Backup.size_bytes))
         .filter(Backup.size_bytes.isnot(None), Backup.status == "completed")
         .scalar()
         or 0
@@ -1231,8 +1266,7 @@ async def get_backup_health_deprecated(
 
     # Get recent failures for details
     recent_failed_backups = (
-        db.query(Backup)
-        .filter(Backup.status == "failed", Backup.created_at >= last_24h)
+        backups.filter(Backup.status == "failed", Backup.created_at >= last_24h)
         .order_by(Backup.created_at.desc())
         .limit(10)
         .all()
@@ -1242,9 +1276,9 @@ async def get_backup_health_deprecated(
         {
             "id": b.id,
             "vm_id": b.vm_id,
-            "vm_name": b.vm.name if b.vm else "Unknown",
+            "vm_name": b.vm.name if b.vm and b.vm.org_id == org_id else "Unknown",
             "created_at": iso_utc(b.created_at),
-            "error": "Backup failed",  # Would contain actual error in production
+            "error": _public_backup_failure(b),
         }
         for b in recent_failed_backups
     ]
@@ -1272,34 +1306,40 @@ async def get_backup_health_deprecated(
     }
 
 
-# DEPRECATED: Use /api/v1/health instead. Will be removed in v4.0.
 @router.get("/health/system")
 async def get_system_health_deprecated(
     current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
-    """DEPRECATED: Use /api/v1/health instead. This endpoint will be removed in v4.0."""
+    """Legacy system totals and activity view."""
     now = datetime.utcnow()
 
-    # Get counts of all entities
-    total_agents = db.query(func.count(Agent.id)).scalar()
-    total_vms = db.query(func.count(VM.id)).scalar()
-    total_backups = db.query(func.count(Backup.id)).scalar()
-    total_schedules = db.query(func.count(Schedule.id)).scalar()
-    total_users = db.query(func.count(User.id)).scalar()
+    org_id = current_user.org_id
+    agents = db.query(Agent).filter(Agent.org_id == org_id).all()
+    backups = db.query(Backup).filter(Backup.org_id == org_id)
+    schedules = db.query(Schedule).filter(Schedule.org_id == org_id)
+    total_agents = len(agents)
+    total_vms = db.query(VM).filter(VM.org_id == org_id).count()
+    total_backups = backups.with_entities(func.count(Backup.id)).scalar()
+    total_schedules = schedules.with_entities(func.count(Schedule.id)).scalar()
+    total_users = db.query(User).filter(User.org_id == org_id).count()
 
     # Active schedules
     active_schedules = (
-        db.query(func.count(Schedule.id)).filter(Schedule.enabled.is_(True)).scalar()
+        schedules.with_entities(func.count(Schedule.id))
+        .filter(Schedule.enabled.is_(True))
+        .scalar()
     )
 
     # Running backups
     running_backups = (
-        db.query(func.count(Backup.id)).filter(Backup.status == "running").scalar()
+        backups.with_entities(func.count(Backup.id))
+        .filter(Backup.status == "running")
+        .scalar()
     )
 
     # Agent health
     online_agents = 0
-    for agent in db.query(Agent).all():
+    for agent in agents:
         time_since_heartbeat = now - (agent.last_heartbeat or agent.created_at)
         if time_since_heartbeat < timedelta(minutes=5):
             online_agents += 1
@@ -1308,13 +1348,14 @@ async def get_system_health_deprecated(
     last_hour = now - timedelta(hours=1)
     recent_activity = (
         db.query(func.count(ActivityLog.id))
-        .filter(ActivityLog.created_at >= last_hour)
+        .join(User, User.id == ActivityLog.user_id)
+        .filter(User.org_id == org_id, ActivityLog.created_at >= last_hour)
         .scalar()
     )
 
-    # Storage usage (mocked for MVP)
+    # Completed-backup catalog size
     total_storage = (
-        db.query(func.sum(Backup.size_bytes))
+        backups.with_entities(func.sum(Backup.size_bytes))
         .filter(Backup.size_bytes.isnot(None), Backup.status == "completed")
         .scalar()
         or 0
@@ -1326,7 +1367,7 @@ async def get_system_health_deprecated(
     )
 
     failed_backups_24h = (
-        db.query(func.count(Backup.id))
+        backups.with_entities(func.count(Backup.id))
         .filter(
             Backup.status == "failed", Backup.created_at >= (now - timedelta(hours=24))
         )
@@ -1363,252 +1404,362 @@ async def get_system_health_deprecated(
     }
 
 
+HEALTH_FRESHNESS = timedelta(minutes=5)
+HEALTH_SECTIONS = {"database", "agents", "storage", "s3", "api", "metrics", "services"}
+
+
+def _fresh_metrics_time(metrics: dict, now: datetime) -> datetime | None:
+    value = metrics.get("updated_at")
+    if not isinstance(value, str):
+        return None
+    try:
+        observed = datetime.fromisoformat(value)
+        if observed.tzinfo is None:
+            return None
+        observed = observed.astimezone(timezone.utc).replace(tzinfo=None)
+    except (ValueError, OverflowError):
+        return None
+    return observed if timedelta(0) <= now - observed < HEALTH_FRESHNESS else None
+
+
+def _agent_and_storage_health(agents, now: datetime):
+    online = healthy = low = 0
+    degraded = []
+    observed = []
+    for agent in agents:
+        metrics = agent.metrics if isinstance(agent.metrics, dict) else {}
+        measured_at = _fresh_metrics_time(metrics, now)
+        heartbeat = agent.last_heartbeat
+        if heartbeat is not None and timedelta(0) <= now - heartbeat < HEALTH_FRESHNESS:
+            online += 1
+            if measured_at is not None and metrics.get("health_status") == "healthy":
+                healthy += 1
+            elif measured_at is not None and metrics.get("health_status") == "degraded":
+                issues = metrics.get("health_issues")
+                degraded.append(
+                    {
+                        "name": agent.display_name or agent.hostname,
+                        "issues": (
+                            [item for item in issues if isinstance(item, str)]
+                            if isinstance(issues, list)
+                            else []
+                        ),
+                    }
+                )
+
+        free = metrics.get("backup_storage_free_bytes")
+        total = metrics.get("backup_storage_total_bytes")
+        reasons = metrics.get("health_reasons")
+        if (
+            measured_at is not None
+            and type(free) is int
+            and type(total) is int
+            and 0 <= free <= total < 2**64
+            and total > 0
+            and isinstance(reasons, list)
+            and all(reason in HEALTH_REASONS for reason in reasons)
+            and not metrics.get("storage_measurement_error")
+            and HEALTH_REASON_STORAGE_UNKNOWN not in reasons
+        ):
+            observed.append(measured_at)
+            low += HEALTH_REASON_STORAGE_LOW in reasons
+
+    agent_status = "unknown"
+    if agents and not online:
+        agent_status = "offline"
+    elif degraded or online < len(agents):
+        agent_status = "degraded"
+    elif agents and healthy == online:
+        agent_status = "healthy"
+
+    storage_status = "unknown"
+    if low:
+        storage_status = "degraded"
+    elif agents and len(observed) == len(agents):
+        storage_status = "healthy"
+
+    return (
+        {
+            "status": agent_status,
+            "total": len(agents),
+            "online": online,
+            "healthy": healthy,
+            "degraded": degraded,
+        },
+        {
+            "status": storage_status,
+            "scope": "agent_staging_or_journal",
+            "observed_at": iso_utc(min(observed)) if observed else None,
+            "agents_total": len(agents),
+            "agents_measured": len(observed),
+            "agents_low": low,
+            "agents_unknown": len(agents) - len(observed),
+        },
+    )
+
+
+def _database_health(db: Session, *, details: bool):
+    result = dict(
+        status="unhealthy", response_time=None, connections=None, max_connections=None
+    )
+    try:
+        started = monotonic()
+        db.execute(text("SELECT 1"))
+        result.update(
+            status="healthy", response_time=int((monotonic() - started) * 1000)
+        )
+    except Exception:
+        db.rollback()
+        return result
+    if details and db.get_bind().dialect.name == "postgresql":
+        try:
+            with db.begin_nested():
+                result["connections"] = db.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+                    )
+                ).scalar()
+                maximum = db.execute(text("SHOW max_connections")).scalar()
+                result["max_connections"] = (
+                    int(maximum) if maximum is not None else None
+                )
+        except Exception:
+            logger.warning("Database health connection counters unavailable")
+    return result
+
+
+def _s3_endpoint_origin(endpoint: str | None) -> str | None:
+    if not endpoint:
+        return "AWS S3"
+    try:
+        parsed = urlsplit(endpoint)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            return None
+        host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+        netloc = f"{host}:{parsed.port}" if parsed.port else host
+        return urlunsplit((parsed.scheme, netloc, "", "", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def _probe_s3_bucket(config: dict) -> None:
+    import boto3
+    from botocore.config import Config
+
+    client = boto3.client(
+        "s3",
+        endpoint_url=config.get("endpoint") or None,
+        aws_access_key_id=config["access_key"],
+        aws_secret_access_key=config["secret_key"],
+        region_name=config.get("region") or "us-east-1",
+        config=Config(
+            connect_timeout=2, read_timeout=2, retries={"total_max_attempts": 1}
+        ),
+    )
+    try:
+        client.head_bucket(Bucket=config["bucket"])
+    finally:
+        client.close()
+
+
+async def _s3_health(db: Session):
+    result = dict(
+        configured=False,
+        status="not_configured",
+        endpoint=None,
+        bucket=None,
+        last_check=None,
+        error=None,
+    )
+    try:
+        with db.begin_nested():
+            settings = SettingsService(db)
+            config = settings.get_s3_config()
+            if not config:
+                if settings.get("storage.type") == "s3" and settings.get(
+                    "storage.s3.bucket"
+                ):
+                    result.update(
+                        status="degraded", error="S3 configuration is incomplete"
+                    )
+                return result
+            if not all(
+                config.get(key) for key in ("bucket", "access_key", "secret_key")
+            ):
+                result.update(status="degraded", error="S3 configuration is incomplete")
+                return result
+        result.update(
+            configured=True,
+            endpoint=_s3_endpoint_origin(config.get("endpoint")),
+            bucket=config["bucket"],
+            last_check=iso_utc(datetime.utcnow()),
+        )
+    except Exception:
+        result.update(status="unknown", error="S3 configuration could not be read")
+        logger.warning("S3 health configuration unavailable")
+        return result
+
+    try:
+        async with asyncio.timeout(5):
+            await run_in_threadpool(_probe_s3_bucket, config)
+        result["status"] = "healthy"
+    except Exception:
+        result.update(
+            status="unhealthy",
+            error="Could not verify access to the configured S3 bucket",
+        )
+        logger.warning("S3 bucket health probe did not succeed")
+    return result
+
+
 @router.get("/health")
 async def get_health(
-    include: (
-        str | None
-    ) = None,  # Comma-separated: "database,agents,storage,s3,api,metrics,services" or None for all
+    include: str | None = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """
-    Consolidated system health endpoint.
-
-    Returns comprehensive health data for all system components. Use the `include`
-    parameter to request specific sections only.
-
-    Args:
-        include: Comma-separated list of sections to include. Options:
-                 database, agents, storage, s3, api, metrics, services.
-                 If not specified, all sections are included.
-
-    Returns:
-        Health data for requested sections.
-    """
-    import time
-
+    """Observe system health. Omit include for all sections or supply a comma-separated list."""
+    sections = (
+        {section.strip().lower() for section in include.split(",")} & HEALTH_SECTIONS
+        if include
+        else HEALTH_SECTIONS
+    )
     now = datetime.utcnow()
+    response = {"timestamp": iso_utc(now)}
+    org_id = current_user.org_id
 
-    # Database health
-    db_response_time = 0
-    db_connections = 0
-    db_max_connections = 0
-    try:
-        db_start = time.time()
-        # Simple ping query for response time
-        db.execute(text("SELECT 1"))
-        db_response_time = int((time.time() - db_start) * 1000)
-        db_status = "healthy"
-        # Get actual connection count from PostgreSQL
-        conn_result = db.execute(
-            text(
-                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+    database = _database_health(db, details="database" in sections)
+    agents = (
+        db.query(Agent).filter(Agent.org_id == org_id).all()
+        if database["status"] == "healthy"
+        else []
+    )
+    agents_health, storage = _agent_and_storage_health(agents, now)
+    if database["status"] != "healthy":
+        agents_health.update(total=None, online=None, healthy=None)
+        storage.update(
+            agents_total=None,
+            agents_measured=None,
+            agents_low=None,
+            agents_unknown=None,
+        )
+    backups = db.query(Backup).filter(Backup.org_id == org_id)
+
+    if database["status"] != "healthy":
+        response["status"] = "unhealthy"
+    elif (
+        agents_health["status"] in {"degraded", "offline"}
+        or storage["status"] == "degraded"
+    ):
+        response["status"] = "degraded"
+    elif "unknown" in {agents_health["status"], storage["status"]}:
+        response["status"] = "unknown"
+    else:
+        response["status"] = "healthy"
+
+    if "database" in sections:
+        response["database"] = database
+    if "agents" in sections:
+        response["agents"] = agents_health
+    if "storage" in sections:
+        used_space = backup_count = None
+        if database["status"] == "healthy":
+            used_space, backup_count = (
+                backups.filter(Backup.status == "completed")
+                .with_entities(
+                    func.coalesce(func.sum(Backup.size_bytes), 0), func.count(Backup.id)
+                )
+                .one()
+            )
+        response["storage"] = dict(
+            storage,
+            used_space=used_space,
+            backup_count=backup_count,
+            note="Storage managed by agents",
+        )
+    if "s3" in sections or "services" in sections:
+        s3 = (
+            await _s3_health(db)
+            if database["status"] == "healthy"
+            else dict(
+                configured=False,
+                status="unknown",
+                endpoint=None,
+                bucket=None,
+                last_check=None,
+                error="S3 configuration could not be read",
             )
         )
-        db_connections = conn_result.scalar() or 0
-        # Get max connections setting
-        max_result = db.execute(text("SHOW max_connections"))
-        db_max_connections = int(max_result.scalar() or 100)
-    except Exception:
-        db_status = "unhealthy"
-        db_connections = 0
-        db_max_connections = 0
-
-    # Agent health - count online, healthy, degraded
-    total_agents = db.query(Agent).count()
-    online_agents = 0
-    healthy_agents = 0
-    degraded_agents = []  # List of agent names with issues
-    for agent in db.query(Agent).all():
-        time_since_heartbeat = now - (agent.last_heartbeat or agent.created_at)
-        if time_since_heartbeat < timedelta(minutes=5):
-            online_agents += 1
-            # Check agent health status from metrics
-            metrics = agent.metrics or {}
-            health_status = metrics.get("health_status", "unknown")
-            if health_status == "healthy":
-                healthy_agents += 1
-            elif health_status == "degraded":
-                issues = metrics.get("health_issues", [])
-                display_name = agent.display_name or agent.hostname
-                degraded_agents.append({"name": display_name, "issues": issues})
-
-    # Storage health - show backup storage used from database
-    # Note: Actual storage is on agents (KVM hosts), backend tracks usage
-    storage_status = "healthy"
-    storage_used = (
-        db.query(func.sum(Backup.size_bytes))
-        .filter(Backup.size_bytes.isnot(None), Backup.status == "completed")
-        .scalar()
-        or 0
-    )
-    backup_count = db.query(Backup).filter(Backup.status == "completed").count()
-
-    # Current inventory, matching the dashboard rather than retained VM history.
-    total_vms = (
-        db.query(VM)
-        .filter(VM.org_id == current_user.org_id, VM.inventory_present.is_(True))
-        .count()
-    )
-
-    # Total backups
-    total_backups = db.query(Backup).count()
-
-    # Failed jobs in last 24h
-    failed_jobs_24h = (
-        db.query(Backup)
-        .filter(
-            Backup.status == "failed", Backup.created_at >= (now - timedelta(hours=24))
-        )
-        .count()
-    )
-
-    # Active backups (running)
-    active_backups = db.query(Backup).filter(Backup.status == "running").count()
-
-    # Determine agents status
-    if online_agents == 0 and total_agents > 0:
-        agents_status = "offline"
-    elif degraded_agents or online_agents < total_agents:
-        agents_status = "degraded"
-    else:
-        agents_status = "healthy"
-
-    # S3 health check
-    s3_status = "not_configured"
-    s3_endpoint = None
-    s3_bucket = None
-    s3_error = None
-    s3_last_check = None
-    s3_configured = False
-
-    try:
-        svc = SettingsService(db)
-        s3_config = svc.get_s3_config()
-
-        if s3_config and s3_config.get("bucket"):
-            s3_configured = True
-            s3_endpoint = s3_config.get("endpoint") or "AWS S3"
-            s3_bucket = s3_config.get("bucket")
-            s3_last_check = iso_utc(now)
-
-            # If we have credentials, test connection
-            access_key = s3_config.get("access_key")
-            secret_key = s3_config.get("secret_key")
-
-            if access_key and secret_key:
-                try:
-                    import boto3
-                    from botocore.config import Config
-
-                    s3_client = boto3.client(
-                        "s3",
-                        endpoint_url=s3_config.get("endpoint") or None,
-                        aws_access_key_id=access_key,
-                        aws_secret_access_key=secret_key,
-                        region_name=s3_config.get("region", "us-east-1"),
-                        config=Config(
-                            connect_timeout=5,
-                            read_timeout=5,
-                            retries={"max_attempts": 1},
-                        ),
-                    )
-                    # Quick head_bucket check
-                    s3_client.head_bucket(Bucket=s3_bucket)
-                    s3_status = "healthy"
-                except Exception as e:
-                    s3_status = "unhealthy"
-                    s3_error = str(e)[:100]
-            else:
-                s3_status = "degraded"
-                s3_error = "Credentials not configured"
-    except Exception as e:
-        logger.debug(f"S3 health check error: {e}")
-
-    # Overall status
-    overall_status = "healthy"
-    if db_status != "healthy":
-        overall_status = "unhealthy"
-    elif agents_status == "degraded" or agents_status == "offline":
-        overall_status = "degraded"
-
-    # Build services list
-    services_list = [
-        {"name": "Database", "description": "PostgreSQL", "status": db_status},
-        {
-            "name": "Agents",
-            "description": f"{healthy_agents}/{online_agents} healthy, {online_agents}/{total_agents} online",
-            "status": agents_status,
-        },
-        {"name": "Storage", "description": "Backup storage", "status": storage_status},
-    ]
-    if s3_configured:
-        services_list.append(
-            {"name": "S3 Storage", "description": s3_bucket, "status": s3_status}
-        )
-
-    # Build full response
-    full_response = {
-        "status": overall_status,
-        "timestamp": iso_utc(now),
-        "database": {
-            "status": db_status,
-            "response_time": db_response_time,
-            "connections": db_connections,
-            "max_connections": db_max_connections,
-        },
-        "agents": {
-            "status": agents_status,
-            "total": total_agents,
-            "online": online_agents,
-            "healthy": healthy_agents,
-            "degraded": degraded_agents,  # List of {name, issues}
-        },
-        "storage": {
-            "status": storage_status,
-            "used_space": storage_used,
-            "backup_count": backup_count,
-            "note": "Storage managed by agents",
-        },
-        "s3": {
-            "configured": s3_configured,
-            "status": s3_status,
-            "endpoint": s3_endpoint,
-            "bucket": s3_bucket,
-            "last_check": s3_last_check,
-            "error": s3_error,
-        },
-        "api": {"status": "healthy", "version": __version__},
-        "metrics": {
-            "active_backups": active_backups,
-            "pending_jobs": 0,
-            "failed_jobs_24h": failed_jobs_24h,
-            "online_agents": online_agents,
-            "total_vms": total_vms,
-            "total_backups": total_backups,
-        },
-        "services": services_list,
-    }
-
-    # Filter response if include parameter is specified
-    if include:
-        sections = [s.strip().lower() for s in include.split(",")]
-        filtered_response = {
-            "status": full_response["status"],
-            "timestamp": full_response["timestamp"],
+        if "s3" in sections:
+            response["s3"] = s3
+    if "api" in sections:
+        response["api"] = {
+            "status": "healthy",
+            "version": __version__,
+            "scope": "process_liveness",
+            "observed_at": iso_utc(now),
         }
-        for section in sections:
-            if section in full_response:
-                filtered_response[section] = full_response[section]
-        return filtered_response
+    if "metrics" in sections:
+        metrics = dict.fromkeys(
+            (
+                "active_backups",
+                "pending_jobs",
+                "failed_jobs_24h",
+                "total_vms",
+                "total_backups",
+            )
+        )
+        if database["status"] == "healthy":
+            metrics.update(
+                active_backups=backups.filter(Backup.status == "running").count(),
+                pending_jobs=db.query(BackupQueue)
+                .join(VM, VM.id == BackupQueue.vm_id)
+                .filter(VM.org_id == org_id, BackupQueue.status == "queued")
+                .count(),
+                failed_jobs_24h=backups.filter(
+                    Backup.status == "failed",
+                    Backup.created_at >= now - timedelta(hours=24),
+                    Backup.created_at <= now,
+                ).count(),
+                total_vms=db.query(VM)
+                .filter(VM.org_id == org_id, VM.inventory_present.is_(True))
+                .count(),
+                total_backups=backups.count(),
+            )
+        response["metrics"] = dict(metrics, online_agents=agents_health["online"])
+    if "services" in sections:
+        services = [
+            {
+                "name": "Database",
+                "description": "PostgreSQL",
+                "status": database["status"],
+            },
+            {
+                "name": "Agents",
+                "description": "Agent heartbeats",
+                "status": agents_health["status"],
+            },
+            {
+                "name": "Storage",
+                "description": "Agent staging and journal capacity",
+                "status": storage["status"],
+            },
+        ]
+        if s3["status"] != "not_configured":
+            services.append(
+                {
+                    "name": "S3 Storage",
+                    "description": "Bucket reachability",
+                    "status": s3["status"],
+                }
+            )
+        response["services"] = services
+    return response
 
-    return full_response
 
-
-# Backwards compatibility alias - will be removed in v4.0
 @router.get("/health/detailed")
 async def get_detailed_health_deprecated(
     current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
-    """DEPRECATED: Use /api/v1/health instead. This endpoint will be removed in v4.0."""
+    """Legacy full health view. Observations match consolidated health without include."""
     return await get_health(include=None, current_user=current_user, db=db)

@@ -209,6 +209,13 @@ api_requests_total = Counter(
     registry=REGISTRY,
 )
 
+deprecated_api_requests = Counter(
+    "vesta_api_deprecated_requests_total",
+    "Requests to superseded API operations and response modes",
+    ["method", "route", "mode"],
+    registry=REGISTRY,
+)
+
 api_request_duration_seconds = Histogram(
     "vnbui_api_request_duration_seconds",
     "API request duration in seconds",

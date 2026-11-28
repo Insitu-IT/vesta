@@ -9,8 +9,6 @@ from typing import Optional, Annotated
 import asyncio
 import logging
 
-from config import settings
-
 from database import get_db
 from models import Backup, BackupQueue, VM, User
 from deps import (
@@ -41,62 +39,6 @@ from core.backup_deletion import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1", tags=["backups"])
-
-# Unit doubles may replace this binding; deployment configuration cannot disable it.
-USE_REAL_BACKUP_EXECUTOR = settings.use_real_backup_executor
-
-
-async def simulate_backup_execution(backup_id: str):
-    """
-    Simulate backup execution with progress updates.
-    In production: This would call virtnbdbackup via subprocess.
-    """
-    import asyncio
-    import random
-    from database import SessionLocal
-
-    db = SessionLocal()
-    try:
-        backup = db.query(Backup).filter(Backup.id == backup_id).first()
-        if not backup:
-            return
-
-        # Simulate backup stages with realistic timing
-        stages = [
-            (10, 2),  # 10% - Connecting to VM
-            (30, 3),  # 30% - Reading disk metadata
-            (50, 4),  # 50% - Transferring data
-            (70, 5),  # 70% - Continuing transfer
-            (90, 3),  # 90% - Finalizing
-            (100, 1),  # 100% - Complete
-        ]
-
-        for progress_value, sleep_seconds in stages:
-            await asyncio.sleep(sleep_seconds)
-
-            backup.progress = progress_value
-            backup.status = "running"
-            db.commit()
-            db.refresh(backup)
-
-        # Mark as completed with random size
-        backup.status = "completed"
-        backup.progress = 100
-        backup.size_bytes = random.randint(1_000_000_000, 10_000_000_000)  # 1-10 GB
-        backup.completed_at = datetime.utcnow()
-        db.commit()
-
-        logger.info(f"Mock backup {backup_id} completed")
-
-    except Exception as e:
-        logger.error(f"Error in mock backup {backup_id}: {e}")
-        # Mark as failed
-        backup = db.query(Backup).filter(Backup.id == backup_id).first()
-        if backup:
-            backup.status = "failed"
-            db.commit()
-    finally:
-        db.close()
 
 
 @router.post("/backups", response_model=dict)
@@ -189,7 +131,7 @@ def create_backup(
             "vm_name": vm_name,
             "status": backup.status,
             "message": f"Backup started for {vm_name}",
-            "executor": "real" if USE_REAL_BACKUP_EXECUTOR else "mock",
+            "executor": "real",
         }
     )
 

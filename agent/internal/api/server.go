@@ -55,6 +55,13 @@ func NewServer(cfg *config.Config, version string, opts ...ServerOption) *Server
 
 	// Authenticated API routes
 	r.Route("/api", func(r chi.Router) {
+		legacy := chi.NewRouter()
+		r.Use(legacyOperationHeaders(legacy))
+		mountLegacy := func(routes chi.Router, method, path string, handler http.HandlerFunc) {
+			legacy.MethodFunc(method, path, http.NotFound)
+			routes.MethodFunc(method, path, handler)
+		}
+
 		// IP whitelist + orchestrator key auth
 		if len(cfg.AllowedOrchestratorIPs) > 0 {
 			r.Use(IPWhitelist(cfg.AllowedOrchestratorIPs))
@@ -86,9 +93,9 @@ func NewServer(cfg *config.Config, version string, opts ...ServerOption) *Server
 		// VM endpoints
 		if o.vmProvider != nil {
 			vmh := NewVMHandler(o.vmProvider)
-			r.Get("/vms", requireVMAvailability(o.vmAvailable, vmh.ListVMs))
-			r.Get("/vms/discover", requireVMAvailability(o.vmAvailable, vmh.DiscoverVMs))
-			r.Get("/vms/{name}", requireVMAvailability(o.vmAvailable, vmh.GetVM))
+			mountLegacy(r, http.MethodGet, "/vms", requireVMAvailability(o.vmAvailable, vmh.ListVMs))
+			mountLegacy(r, http.MethodGet, "/vms/discover", requireVMAvailability(o.vmAvailable, vmh.DiscoverVMs))
+			mountLegacy(r, http.MethodGet, "/vms/{name}", requireVMAvailability(o.vmAvailable, vmh.GetVM))
 		}
 
 		// Backup endpoints
@@ -102,8 +109,8 @@ func NewServer(cfg *config.Config, version string, opts ...ServerOption) *Server
 			vm.Post("/backups/{id}/retire", bh.RetireStorageTransaction)
 			r.Get("/backups/{id}", bh.GetBackup)
 			r.Delete("/backups/{id}", bh.CancelBackup)
-			vm.Post("/backups/{id}/upload", bh.StartUpload)
-			r.Get("/backups/{id}/stream", bh.StreamProgress)
+			mountLegacy(vm, http.MethodPost, "/backups/{id}/upload", bh.StartUpload)
+			mountLegacy(r, http.MethodGet, "/backups/{id}/stream", bh.StreamProgress)
 		}
 
 		// Restore endpoints
@@ -112,7 +119,7 @@ func NewServer(cfg *config.Config, version string, opts ...ServerOption) *Server
 			rh.freshSecure = cfg.EnableAPIKeyValidation && cfg.OrchestratorAPIKey != "" && o.tlsConfig != nil
 			vm.Post("/restores", requireVMAvailability(o.vmAvailable, rh.StartRestore))
 			vm.Get("/restores/{id}", rh.GetRestore)
-			r.Get("/restores/{id}/stream", rh.StreamProgress)
+			mountLegacy(r, http.MethodGet, "/restores/{id}/stream", rh.StreamProgress)
 		}
 		if o.fileBackupExecutor != nil {
 			h := fileBackupHandler{executor: o.fileBackupExecutor}

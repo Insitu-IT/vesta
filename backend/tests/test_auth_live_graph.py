@@ -157,7 +157,11 @@ async def check_post_lifespan_graph(monkeypatch, demo, bits):
                     else "deps:get_installation_admin"
                 )
                 assert authority in route["dependencies"]
-        assert len(actual - file_routes - recovery_routes) == (
+        report_catalog = ("GET", "/api/v1/report-capabilities")
+        assert report_catalog in actual
+        catalog = next(row for row in rows if row["path"] == report_catalog[1])
+        assert "deps:get_current_user" in catalog["dependencies"]
+        assert len(actual - file_routes - recovery_routes - {report_catalog}) == (
             195
             if demo
             else 199

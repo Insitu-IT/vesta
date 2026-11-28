@@ -7,6 +7,7 @@ explicit, and the exported inventory does not count opaque objects as typed.
 from copy import deepcopy
 
 from fastapi.routing import APIRoute
+from core.api_lifecycle import describe_lifecycle
 from operator_schema_inventory import response_inventory
 
 
@@ -576,6 +577,10 @@ def apply_contracts(document, routes, definitions, secrets, *, require_mtls=Fals
             "created_by_user": nullable(obj({"id": STRING, "username": STRING})),
         }
     )
+    report_item["properties"]["warnings"] = {
+        "type": "array",
+        "items": obj({"code": STRING, "message": STRING}),
+    }
     execution_item = obj(
         {
             "id": STRING,
@@ -1001,6 +1006,7 @@ def apply_contracts(document, routes, definitions, secrets, *, require_mtls=Fals
                     }
                 )
     document["x-operator-contract-version"] = 1
+    describe_lifecycle(document)
     document["x-response-schema-inventory"] = response_inventory(document)
     return document
 

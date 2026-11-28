@@ -195,7 +195,14 @@ func (h *BackupHandler) StartUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	progress, err := h.executor.StartUpload(id, body.OutputPath)
+	uploader, ok := h.executor.(backup.LegacyUploadExecutor)
+	if !ok {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{
+			"detail": "path-only upload is unsupported by this agent",
+		})
+		return
+	}
+	progress, err := uploader.StartUpload(id, body.OutputPath)
 	if errors.Is(err, backup.ErrUploadNotApplicable) {
 		writeJSON(w, http.StatusOK, map[string]string{
 			"status": "already_uploaded",

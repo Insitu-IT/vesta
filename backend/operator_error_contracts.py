@@ -213,7 +213,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/backups.py:437"],
+                "sources": ["backend/routers/backups.py:close_unreserved_attempt"],
                 "status": "404",
             },
             {
@@ -224,9 +224,8 @@ SOURCE_ERRORS = {
                     "type": "object",
                 },
                 "sources": [
-                    "backend/routers/backups.py:441",
-                    "backend/routers/backups.py:446",
-                    "backend/routers/backups.py:462",
+                    "backend/routers/backups.py:close_unreserved_attempt",
+                    "backend/routers/backups.py:resume_attempt",
                 ],
                 "status": "409",
             },
@@ -237,7 +236,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/backups.py:464"],
+                "sources": ["backend/routers/backups.py:resume_attempt"],
                 "status": "502",
             },
         ],
@@ -531,7 +530,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/reports.py:259"],
+                "sources": ["backend/routers/reports.py:delete_report"],
                 "status": "404",
             }
         ],
@@ -799,7 +798,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:1065"],
+                "sources": ["backend/routers/health.py:agent_heartbeat"],
                 "status": "403",
             }
         ],
@@ -931,11 +930,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": [
-                    "backend/routers/backups.py:329",
-                    "backend/routers/backups.py:307",
-                    "backend/routers/backups.py:319",
-                ],
+                "sources": ["backend/routers/backups.py:list_backups"],
                 "status": "400",
             }
         ],
@@ -972,7 +967,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/backups.py:224"],
+                "sources": ["backend/routers/backups.py:get_backup"],
                 "status": "404",
             }
         ],
@@ -988,7 +983,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/backups.py:208"],
+                "sources": ["backend/routers/backups.py:get_restore_bundle"],
                 "status": "409",
             }
         ],
@@ -1609,6 +1604,11 @@ SOURCE_ERRORS = {
         "handler": "list_registration_keys",
         "source": "backend/routers/api_keys.py",
     },
+    "GET /api/v1/report-capabilities": {
+        "errors": [],
+        "handler": "get_report_capabilities",
+        "source": "backend/routers/reports.py",
+    },
     "GET /api/v1/report-executions/{execution_id}": {
         "errors": [
             {
@@ -1618,7 +1618,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/reports.py:444"],
+                "sources": ["backend/routers/reports.py:get_report_execution"],
                 "status": "404",
             }
         ],
@@ -1634,10 +1634,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": [
-                    "backend/routers/reports.py:479",
-                    "backend/routers/reports.py:512",
-                ],
+                "sources": ["backend/routers/reports.py:download_report"],
                 "status": "404",
             },
             {
@@ -1647,7 +1644,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/reports.py:482"],
+                "sources": ["backend/routers/reports.py:download_report"],
                 "status": "400",
             },
         ],
@@ -1668,7 +1665,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/reports.py:151"],
+                "sources": ["backend/routers/reports.py:get_report"],
                 "status": "404",
             }
         ],
@@ -1684,7 +1681,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/reports.py:390"],
+                "sources": ["backend/routers/reports.py:list_report_executions"],
                 "status": "404",
             }
         ],
@@ -2206,7 +2203,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:178"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "413",
             },
             {
@@ -2216,7 +2213,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:183"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "422",
             },
             {
@@ -2226,7 +2223,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:192"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "409",
             },
             {
@@ -2236,7 +2233,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:196"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "503",
             },
         ],
@@ -2252,7 +2249,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:178"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "413",
             },
             {
@@ -2262,7 +2259,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:183"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "422",
             },
             {
@@ -2272,7 +2269,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:192"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "409",
             },
             {
@@ -2282,7 +2279,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:196"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "503",
             },
         ],
@@ -2298,7 +2295,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:178"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "413",
             },
             {
@@ -2308,7 +2305,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:183"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "422",
             },
             {
@@ -2318,7 +2315,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:192"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "409",
             },
             {
@@ -2328,7 +2325,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:196"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "503",
             },
         ],
@@ -2344,7 +2341,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:178"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "413",
             },
             {
@@ -2354,7 +2351,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:183"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "422",
             },
             {
@@ -2364,7 +2361,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:192"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "409",
             },
             {
@@ -2374,7 +2371,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:196"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "503",
             },
         ],
@@ -2390,7 +2387,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:178"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "413",
             },
             {
@@ -2400,7 +2397,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:183"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "422",
             },
             {
@@ -2410,7 +2407,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:192"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "409",
             },
             {
@@ -2420,7 +2417,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:196"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "503",
             },
         ],
@@ -2436,7 +2433,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:178"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "413",
             },
             {
@@ -2446,7 +2443,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:183"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "422",
             },
             {
@@ -2456,7 +2453,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:192"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "409",
             },
             {
@@ -2466,7 +2463,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:196"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "503",
             },
         ],
@@ -2482,7 +2479,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:178"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "413",
             },
             {
@@ -2492,7 +2489,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:183"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "422",
             },
             {
@@ -2502,7 +2499,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:192"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "409",
             },
             {
@@ -2512,7 +2509,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:196"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "503",
             },
         ],
@@ -2528,7 +2525,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:178"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "413",
             },
             {
@@ -2538,7 +2535,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:183"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "422",
             },
             {
@@ -2548,7 +2545,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:192"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "409",
             },
             {
@@ -2558,7 +2555,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:196"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "503",
             },
         ],
@@ -2574,7 +2571,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:178"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "413",
             },
             {
@@ -2584,7 +2581,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:183"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "422",
             },
             {
@@ -2594,7 +2591,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:192"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "409",
             },
             {
@@ -2604,7 +2601,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:196"],
+                "sources": ["backend/routers/health.py:_checkpoint_control"],
                 "status": "503",
             },
         ],
@@ -2620,7 +2617,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:340"],
+                "sources": ["backend/routers/health.py:prepared_receipt"],
                 "status": "413",
             },
             {
@@ -2630,7 +2627,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:345"],
+                "sources": ["backend/routers/health.py:prepared_receipt"],
                 "status": "422",
             },
             {
@@ -2640,7 +2637,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:357"],
+                "sources": ["backend/routers/health.py:prepared_receipt"],
                 "status": "409",
             },
             {
@@ -2650,7 +2647,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:361"],
+                "sources": ["backend/routers/health.py:prepared_receipt"],
                 "status": "503",
             },
         ],
@@ -2666,7 +2663,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:143"],
+                "sources": ["backend/routers/health.py:storage_control"],
                 "status": "413",
             },
             {
@@ -2676,7 +2673,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:150"],
+                "sources": ["backend/routers/health.py:storage_control"],
                 "status": "422",
             },
             {
@@ -2686,7 +2683,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:159"],
+                "sources": ["backend/routers/health.py:storage_control"],
                 "status": "409",
             },
         ],
@@ -2702,7 +2699,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:79"],
+                "sources": ["backend/routers/health.py:storage_retirement"],
                 "status": "413",
             },
             {
@@ -2712,7 +2709,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:84"],
+                "sources": ["backend/routers/health.py:storage_retirement"],
                 "status": "422",
             },
             {
@@ -2722,7 +2719,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:91"],
+                "sources": ["backend/routers/health.py:storage_retirement"],
                 "status": "409",
             },
         ],
@@ -2738,7 +2735,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:109"],
+                "sources": ["backend/routers/health.py:transaction_key"],
                 "status": "413",
             },
             {
@@ -2748,7 +2745,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:116"],
+                "sources": ["backend/routers/health.py:transaction_key"],
                 "status": "422",
             },
             {
@@ -2758,7 +2755,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:125"],
+                "sources": ["backend/routers/health.py:transaction_key"],
                 "status": "409",
             },
         ],
@@ -3407,7 +3404,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/bulk.py:78"],
+                "sources": ["backend/routers/bulk.py:bulk_create_backups"],
                 "status": "400",
             },
             {
@@ -3430,7 +3427,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/bulk.py:80"],
+                "sources": ["backend/routers/bulk.py:bulk_create_backups"],
                 "status": "422",
             },
         ],
@@ -3446,7 +3443,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/bulk.py:145"],
+                "sources": ["backend/routers/bulk.py:bulk_delete_backups"],
                 "status": "400",
             }
         ],
@@ -3462,10 +3459,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": [
-                    "backend/routers/bulk.py:241",
-                    "backend/routers/bulk.py:247",
-                ],
+                "sources": ["backend/routers/bulk.py:bulk_tag_backups"],
                 "status": "400",
             }
         ],
@@ -3532,7 +3526,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/backups.py:412"],
+                "sources": ["backend/routers/backups.py:close_unreserved_attempt"],
                 "status": "423",
             }
         ],
@@ -3558,7 +3552,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/backups.py:389"],
+                "sources": ["backend/routers/backups.py:retry_upload"],
                 "status": "423",
             },
             {
@@ -4511,7 +4505,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/health.py:903"],
+                "sources": ["backend/routers/health.py:agent_heartbeat"],
                 "status": "403",
             }
         ],
@@ -4843,10 +4837,10 @@ SOURCE_ERRORS = {
                     "type": "object",
                 },
                 "sources": [
-                    "backend/routers/notifications.py:227",
-                    "backend/routers/notifications.py:241",
-                    "backend/routers/notifications.py:243",
-                    "backend/routers/notifications.py:245",
+                    "backend/routers/mail_diagnostics.py:19",
+                    "backend/routers/mail_diagnostics.py:27",
+                    "backend/routers/mail_diagnostics.py:29",
+                    "backend/routers/mail_diagnostics.py:31",
                 ],
                 "status": "400",
             },
@@ -4858,8 +4852,9 @@ SOURCE_ERRORS = {
                     "type": "object",
                 },
                 "sources": [
-                    "backend/routers/notifications.py:260",
-                    "backend/routers/notifications.py:279",
+                    "backend/routers/mail_diagnostics.py:25",
+                    "backend/routers/mail_diagnostics.py:46",
+                    "backend/routers/mail_diagnostics.py:48",
                 ],
                 "status": "500",
             },
@@ -4991,8 +4986,10 @@ SOURCE_ERRORS = {
                     "type": "object",
                 },
                 "sources": [
-                    "backend/routers/reports.py:48",
-                    "backend/routers/reports.py:55",
+                    "backend/routers/reports.py:_validate_report_type",
+                    "backend/routers/reports.py:_validate_format",
+                    "backend/routers/reports.py:_validated_filters",
+                    "backend/routers/reports.py:_validate_delivery",
                 ],
                 "status": "400",
             }
@@ -5009,7 +5006,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/reports.py:292"],
+                "sources": ["backend/routers/reports.py:generate_report"],
                 "status": "404",
             }
         ],
@@ -5270,10 +5267,10 @@ SOURCE_ERRORS = {
                     "type": "object",
                 },
                 "sources": [
-                    "backend/routers/config.py:379",
-                    "backend/routers/config.py:399",
-                    "backend/routers/config.py:403",
-                    "backend/routers/config.py:405",
+                    "backend/routers/mail_diagnostics.py:19",
+                    "backend/routers/mail_diagnostics.py:27",
+                    "backend/routers/mail_diagnostics.py:29",
+                    "backend/routers/mail_diagnostics.py:31",
                 ],
                 "status": "400",
             },
@@ -5285,8 +5282,9 @@ SOURCE_ERRORS = {
                     "type": "object",
                 },
                 "sources": [
-                    "backend/routers/config.py:417",
-                    "backend/routers/config.py:432",
+                    "backend/routers/mail_diagnostics.py:25",
+                    "backend/routers/mail_diagnostics.py:46",
+                    "backend/routers/mail_diagnostics.py:48",
                 ],
                 "status": "500",
             },
@@ -5589,7 +5587,18 @@ SOURCE_ERRORS = {
         "source": "backend/routers/notifications.py",
     },
     "PUT /api/v1/notifications/settings": {
-        "errors": [],
+        "errors": [
+            {
+                "schema": {
+                    "additionalProperties": False,
+                    "properties": {"detail": {"type": "string"}},
+                    "required": ["detail"],
+                    "type": "object",
+                },
+                "sources": ["backend/routers/notifications.py:303"],
+                "status": "400",
+            },
+        ],
         "handler": "update_notification_settings",
         "source": "backend/routers/notifications.py",
     },
@@ -5644,7 +5653,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/reports.py:204"],
+                "sources": ["backend/routers/reports.py:update_report"],
                 "status": "404",
             },
             {
@@ -5654,7 +5663,12 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/reports.py:213"],
+                "sources": [
+                    "backend/routers/reports.py:_validate_report_type",
+                    "backend/routers/reports.py:_validate_format",
+                    "backend/routers/reports.py:_validated_filters",
+                    "backend/routers/reports.py:_validate_delivery",
+                ],
                 "status": "400",
             },
         ],
@@ -5711,7 +5725,18 @@ SOURCE_ERRORS = {
         "source": "backend/routers/schedules.py",
     },
     "PUT /api/v1/settings": {
-        "errors": [],
+        "errors": [
+            {
+                "schema": {
+                    "additionalProperties": False,
+                    "properties": {"detail": {"type": "string"}},
+                    "required": ["detail"],
+                    "type": "object",
+                },
+                "sources": ["backend/routers/config.py:151"],
+                "status": "400",
+            },
+        ],
         "handler": "update_settings_bulk",
         "source": "backend/routers/config.py",
     },
@@ -5755,9 +5780,19 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/config.py:334"],
+                "sources": ["backend/routers/config.py:376"],
+                "status": "400",
+            },
+            {
+                "schema": {
+                    "additionalProperties": False,
+                    "properties": {"detail": {"type": "string"}},
+                    "required": ["detail"],
+                    "type": "object",
+                },
+                "sources": ["backend/routers/config.py:360"],
                 "status": "404",
-            }
+            },
         ],
         "handler": "update_setting",
         "source": "backend/routers/config.py",

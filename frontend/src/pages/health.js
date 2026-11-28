@@ -7,6 +7,7 @@ import { apiClient } from '../api/client.js';
 import { escapeHtml } from '../utils/security.js';
 import { getStatusColor } from '../utils/status-colors.js';
 import { authService } from '../services/auth.service.js';
+import { formatRelativeTime, formatSize } from '../utils/format.js';
 
 export class HealthPage {
     constructor() {
@@ -22,7 +23,7 @@ export class HealthPage {
         const error = document.getElementById('health-diagnostics-error');
         if (error) error.textContent = '';
         try {
-            await apiClient.download('/api/v1/health/diagnostics', 'vnbui-diagnostics.json');
+            await apiClient.download('/api/v1/health/diagnostics', 'vesta-diagnostics.json');
         } catch {
             if (error) error.textContent = window.t('health.diagnostics_failed');
         } finally {
@@ -33,13 +34,15 @@ export class HealthPage {
 
     async loadData() {
         this.loading = true;
+        this.loadFailed = false;
         try {
             // Use consolidated health endpoint
             const data = await apiClient.get('/api/v1/health');
             this.health = data || {};
         } catch (error) {
             console.error('Failed to load health data:', error);
-            this.health = { status: 'unhealthy', error: error.message };
+            this.health = { status: 'unknown' };
+            this.loadFailed = true;
         }
         this.loading = false;
     }
@@ -83,6 +86,7 @@ export class HealthPage {
 
             <div class="page-body">
                 <div class="container-xl">
+                    ${this.loadFailed ? `<div class="alert alert-warning" role="alert">${t('health.load_failed')}</div>` : ''}
                     <!-- Overall Status -->
                     ${authService.hasRole('admin') ? `
                         <div class="card mb-3">
@@ -147,6 +151,7 @@ export class HealthPage {
     }
 
     renderDatabaseHealth() {
+        const t = window.t;
         const db = this.health.database || {};
         const status = db.status || 'unknown';
         const color = getStatusColor(status);
@@ -173,16 +178,16 @@ export class HealthPage {
                                 </div>
                             </div>
                         </div>
-                        ${db.response_time ? `
+                        ${Number.isFinite(db.response_time) ? `
                             <div class="mt-3">
                                 <div class="text-secondary small">${t('health.response_time')}</div>
                                 <div>${db.response_time}ms</div>
                             </div>
                         ` : ''}
-                        ${db.connections !== undefined ? `
+                        ${Number.isFinite(db.connections) || Number.isFinite(db.max_connections) ? `
                             <div class="mt-2">
                                 <div class="text-secondary small">${t('health.connections')}</div>
-                                <div>${db.connections}/${db.max_connections || '?'}</div>
+                                <div>${this.formatCount(db.connections)} / ${this.formatCount(db.max_connections)}</div>
                             </div>
                         ` : ''}
                     </div>
@@ -192,6 +197,7 @@ export class HealthPage {
     }
 
     renderAgentsHealth() {
+        const t = window.t;
         const agents = this.health.agents || {};
         const status = agents.status || 'unknown';
         const color = getStatusColor(status);
@@ -222,11 +228,11 @@ export class HealthPage {
                         </div>
                         <div class="mt-3">
                             <div class="text-secondary small">${t('health.online')}</div>
-                            <div>${agents.online || 0} / ${agents.total || 0}</div>
+                            <div>${this.formatCount(agents.online)} / ${this.formatCount(agents.total)}</div>
                         </div>
                         <div class="mt-2">
                             <div class="text-secondary small">${t('health.healthy')}</div>
-                            <div>${agents.healthy || 0} / ${agents.online || 0}</div>
+                            <div>${this.formatCount(agents.healthy)} / ${this.formatCount(agents.online)}</div>
                         </div>
                         ${degraded.length > 0 ? `
                             <div class="mt-2">
@@ -241,8 +247,10 @@ export class HealthPage {
     }
 
     renderStorageHealth() {
+        const t = window.t;
         const storage = this.health.storage || {};
-        const status = storage.status || 'unknown';
+        const measuredScope = storage.scope === 'agent_staging_or_journal';
+        const status = measuredScope ? storage.status || 'unknown' : 'unknown';
         const color = getStatusColor(status);
 
         return `
@@ -267,20 +275,30 @@ export class HealthPage {
                                 </div>
                             </div>
                         </div>
+                        <div class="mt-3 text-secondary small">${t('health.storage_scope')}</div>
+                        ${measuredScope ? `
+                            <div class="mt-3">
+                                <div class="text-secondary small">${t('health.storage_coverage')}</div>
+                                <div>${this.formatCount(storage.agents_measured)} / ${this.formatCount(storage.agents_total)}</div>
+                                ${Number.isFinite(storage.agents_low) && storage.agents_low > 0 ? `
+                                    <div class="text-warning small">${t('health.storage_low', {count: storage.agents_low})}</div>
+                                ` : ''}
+                                <div class="text-secondary small">${storage.observed_at
+                                    ? `${t('health.oldest_measurement')} ${this.formatObservation(storage.observed_at)}`
+                                    : t('health.no_fresh_storage')}</div>
+                            </div>
+                        ` : `<div class="mt-2 text-secondary small">${t('health.no_fresh_storage')}</div>`}
                         ${storage.used_space !== undefined ? `
                             <div class="mt-3">
                                 <div class="text-secondary small">${t('health.backup_storage_used')}</div>
-                                <div>${this.formatBytes(storage.used_space)}</div>
+                                <div>${storage.used_space === 0 ? '0 B' : Number.isFinite(storage.used_space) ? formatSize(storage.used_space) : t('health.unavailable')}</div>
                             </div>
                         ` : ''}
                         ${storage.backup_count !== undefined ? `
                             <div class="mt-2">
                                 <div class="text-secondary small">${t('health.completed_backups')}</div>
-                                <div>${storage.backup_count}</div>
+                                <div>${this.formatCount(storage.backup_count)}</div>
                             </div>
-                        ` : ''}
-                        ${storage.note ? `
-                            <div class="mt-2 text-secondary small">${storage.note === 'Storage managed by agents' ? t('experience.storage_managed') : escapeHtml(storage.note)}</div>
                         ` : ''}
                     </div>
                 </div>
@@ -289,12 +307,13 @@ export class HealthPage {
     }
 
     renderS3Health() {
+        const t = window.t;
         const s3 = this.health.s3 || {};
-        const status = s3.status || 'not_configured';
+        const status = s3.status || 'unknown';
         const color = getStatusColor(status);
 
         // Not configured - show minimal card
-        if (status === 'not_configured' || !s3.configured) {
+        if (status === 'not_configured') {
             return `
                 <div class="col">
                     <div class="card">
@@ -359,7 +378,7 @@ export class HealthPage {
                         ${s3.last_check ? `
                             <div class="mt-2">
                                 <div class="text-secondary small">${t('health.last_check')}</div>
-                                <div>${this.formatDate(s3.last_check)}</div>
+                                <div>${this.formatObservation(s3.last_check)}</div>
                             </div>
                         ` : ''}
                         ${s3.error ? `
@@ -374,8 +393,9 @@ export class HealthPage {
     }
 
     renderAPIHealth() {
+        const t = window.t;
         const api = this.health.api || {};
-        const status = api.status || 'healthy';
+        const status = api.scope === 'process_liveness' ? api.status || 'unknown' : 'unknown';
         const color = getStatusColor(status);
 
         return `
@@ -396,7 +416,7 @@ export class HealthPage {
                             <div class="col">
                                 <div class="font-weight-medium">${t('health.api_title')}</div>
                                 <div class="text-secondary small">
-                                    <span class="badge bg-${color}">${escapeHtml(enumLabel(status))}</span>
+                                    <span class="badge bg-${color}">${status === 'healthy' ? t('health.api_responding') : escapeHtml(enumLabel(status))}</span>
                                 </div>
                             </div>
                         </div>
@@ -406,10 +426,10 @@ export class HealthPage {
                                 <div>${escapeHtml(api.version)}</div>
                             </div>
                         ` : ''}
-                        ${api.uptime ? `
+                        ${api.observed_at ? `
                             <div class="mt-2">
-                                <div class="text-secondary small">${t('health.uptime')}</div>
-                                <div>${this.formatUptime(api.uptime)}</div>
+                                <div class="text-secondary small">${t('health.last_check')}</div>
+                                <div>${this.formatObservation(api.observed_at)}</div>
                             </div>
                         ` : ''}
                     </div>
@@ -419,6 +439,7 @@ export class HealthPage {
     }
 
     renderMetrics() {
+        const t = window.t;
         const metrics = this.health.metrics || {};
 
         return `
@@ -431,27 +452,27 @@ export class HealthPage {
                         <tbody>
                             <tr>
                                 <td>${t('health.active_backups')}</td>
-                                <td class="text-end font-weight-medium">${metrics.active_backups || 0}</td>
+                                <td class="text-end font-weight-medium">${this.formatCount(metrics.active_backups)}</td>
                             </tr>
                             <tr>
                                 <td>${t('health.pending_jobs')}</td>
-                                <td class="text-end font-weight-medium">${metrics.pending_jobs || 0}</td>
+                                <td class="text-end font-weight-medium">${this.formatCount(metrics.pending_jobs)}</td>
                             </tr>
                             <tr>
                                 <td>${t('health.failed_jobs_24h')}</td>
-                                <td class="text-end font-weight-medium">${metrics.failed_jobs_24h || 0}</td>
+                                <td class="text-end font-weight-medium">${this.formatCount(metrics.failed_jobs_24h)}</td>
                             </tr>
                             <tr>
                                 <td>${t('health.online_agents')}</td>
-                                <td class="text-end font-weight-medium">${metrics.online_agents || 0}</td>
+                                <td class="text-end font-weight-medium">${this.formatCount(metrics.online_agents)}</td>
                             </tr>
                             <tr>
                                 <td>${t('health.total_vms')}</td>
-                                <td class="text-end font-weight-medium">${metrics.total_vms || 0}</td>
+                                <td class="text-end font-weight-medium">${this.formatCount(metrics.total_vms)}</td>
                             </tr>
                             <tr>
                                 <td>${t('health.total_backups')}</td>
-                                <td class="text-end font-weight-medium">${metrics.total_backups || 0}</td>
+                                <td class="text-end font-weight-medium">${this.formatCount(metrics.total_backups)}</td>
                             </tr>
                         </tbody>
                     </table>
@@ -461,6 +482,7 @@ export class HealthPage {
     }
 
     renderServices() {
+        const t = window.t;
         const services = this.health.services || [];
 
         return `
@@ -523,27 +545,18 @@ export class HealthPage {
         }
     }
 
-    formatBytes(bytes) {
-        if (!bytes && bytes !== 0) return 'N/A';
-        const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-        if (bytes === 0) return '0 B';
-        const i = Math.floor(Math.log(bytes) / Math.log(1024));
-        return Math.round(bytes / Math.pow(1024, i) * 100) / 100 + ' ' + sizes[i];
+    formatCount(value) {
+        return Number.isFinite(value) ? value : '—';
     }
 
     formatDate(date) {
-        if (!date) return 'N/A';
-        return new Date(date).toLocaleString();
+        const value = date && new Date(date);
+        return value && Number.isFinite(value.getTime()) ? escapeHtml(value.toLocaleString()) : window.t('health.unavailable');
     }
 
-    formatUptime(seconds) {
-        if (!seconds) return 'N/A';
-        const days = Math.floor(seconds / 86400);
-        const hours = Math.floor((seconds % 86400) / 3600);
-        const minutes = Math.floor((seconds % 3600) / 60);
-
-        if (days > 0) return `${days}d ${hours}h`;
-        if (hours > 0) return `${hours}h ${minutes}m`;
-        return `${minutes}m`;
+    formatObservation(date) {
+        const value = date && new Date(date);
+        if (!value || !Number.isFinite(value.getTime())) return window.t('health.unavailable');
+        return `<time datetime="${escapeHtml(value.toISOString())}" title="${this.formatDate(date)}">${escapeHtml(formatRelativeTime(date))}</time>`;
     }
 }

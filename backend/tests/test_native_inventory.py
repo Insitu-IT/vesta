@@ -255,3 +255,29 @@ def test_native_invalid_inventory(fault):
         f["artifact_id"] = "0" * 64
     with pytest.raises(StorageOwnershipError):
         validate(value)
+
+
+@pytest.mark.asyncio
+async def test_mounted_callbacks_use_native_inventory_and_publication_not_historical_drafts():
+    import httpx
+    from fastapi import FastAPI
+    from routers.health import router
+
+    app = FastAPI()
+    app.include_router(router)
+    base = "/api/v1/agents/backups/22222222-2222-4222-8222-222222222224"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        for name in (
+            "native-admission",
+            "native-inventory",
+            "native-transaction",
+            "prepared-receipt",
+            "native-publication",
+        ):
+            response = await client.post(f"{base}/{name}", json={})
+            assert response.status_code == 401, (name, response.text)
+        for name in ("local-inventory", "local-completion-proof"):
+            response = await client.post(f"{base}/{name}", json={})
+            assert response.status_code == 404, (name, response.text)

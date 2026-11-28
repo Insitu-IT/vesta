@@ -128,7 +128,6 @@ async def get_activity(
     }
 
 
-# Backwards compatibility alias - will be removed in v4.0
 @router.get("/activity/unified")
 async def get_unified_activity_deprecated(
     skip: Annotated[int, Query(ge=0)] = 0,
@@ -137,7 +136,7 @@ async def get_unified_activity_deprecated(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """DEPRECATED: Use /api/v1/activity instead. This endpoint will be removed in v4.0."""
+    """Compatibility alias for the activity feed. Use GET /api/v1/activity."""
     return await get_activity(
         skip=skip,
         limit=limit,

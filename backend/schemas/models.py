@@ -263,11 +263,20 @@ class ReportCreate(BaseModel):
 
     name: str
     report_type: str
-    schedule: Optional[str] = None
+    schedule: Optional[str] = Field(
+        default=None,
+        description="Reports run on demand. Omit the schedule when creating a definition.",
+    )
     format: str = "pdf"
-    recipients: Optional[List[str]] = None
+    recipients: Optional[List[str]] = Field(
+        default=None,
+        description="Email delivery is unavailable. Omit recipients when creating a definition.",
+    )
     filters: Optional[dict] = None
     enabled: bool = True
+    date_range: Optional[str] = Field(
+        default=None, description="Compatibility alias for filters.date_range"
+    )
 
 
 # ============================================================================

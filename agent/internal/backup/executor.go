@@ -192,8 +192,8 @@ func (e *Executor) CancelBackup(backupID string) error {
 	return nil
 }
 
-// StartUpload begins an S3 upload for an existing local backup.
-// Triggered by the backend as a separate phase after backup+encrypt completes.
+// StartUpload runs the deprecated upload action for a closed mock-development
+// stage. A real native job uses its own durable upload admission.
 func (e *Executor) StartUpload(backupID, outputPath string) (*models.BackupProgress, error) {
 	if !e.legacyMockEnabled() {
 		return nil, fmt.Errorf("native upload requires its durable closed-file admission; path-only retries are unsupported")

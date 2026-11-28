@@ -1,4 +1,5 @@
 import {enumLabel, storageCapacity} from '../src/utils/status-labels.js';
+import {formatRelativeTime, formatSize} from '../src/utils/format.js';
 import {agentProvider, selectedNamespaces} from '../src/utils/agent-scope.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,7 +13,7 @@ const t = key => key.split('.').reduce((value, part) => value?.[part], locales[l
 const apiClient = {get: async () => ({status: 'healthy'}), download: async (path, name) => {
     calls++;
     assert.equal(path, '/api/v1/health/diagnostics');
-    assert.equal(name, 'vnbui-diagnostics.json');
+    assert.equal(name, 'vesta-diagnostics.json');
 }};
 const context = vm.createContext({console, t, window: {t}, document: {
     getElementById: id => {assert.equal(id, 'health-diagnostics-error'); return error;},
@@ -22,6 +23,7 @@ const module = new vm.SourceTextModule(fs.readFileSync(
 await module.link(specifier => {
     const values = specifier.includes('status-labels') ? {enumLabel: (value, domain) => enumLabel(value, domain, context.window.t), storageCapacity}
             : specifier.includes('agent-scope') ? {agentProvider, selectedNamespaces}
+            : specifier.includes('format.js') ? {formatRelativeTime, formatSize}
             : specifier.includes('client') ? {apiClient}
         : specifier.includes('auth.service') ? {authService: {hasRole: wanted => role === wanted}}
         : specifier.includes('security') ? {escapeHtml: value => String(value).replaceAll('<', '&lt;')}

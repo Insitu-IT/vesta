@@ -1,4 +1,4 @@
-"""Deterministic C01 wire examples; no provider or production implementation."""
+"""Deterministic C01 receipt and assurance examples for offline readers."""
 
 import copy
 import hashlib
@@ -82,6 +82,7 @@ def example(kind):
             "inventory_closed": True,
         }
         value["local_completion_proof"] = proof
+        value["fixture_scope"] = "historical-receipt-and-assurance"
     bodies = [bytes([3 if kind == "incremental" else 4]) * (4 << 20)]
     manifest = {
         "protocol": protocol,
@@ -146,22 +147,6 @@ def example(kind):
         ]
         plan["local_inventory"] = inventory
         proof["inventory_sha256"] = digest(canonical(inventory))
-        value["local_inventory_exchange"] = {
-            "method": "POST",
-            "path": "/api/v1/agents/backups/"
-            + request["backup_id"]
-            + "/local-inventory",
-            "body": {
-                "protocol": protocol,
-                "backup_id": request["backup_id"],
-                "job_id": proof["job_id"],
-                "domain_uuid": proof["domain_uuid"],
-                "exit_code": 0,
-                "inventory": inventory,
-            },
-            "response_status": 200,
-            "response": {"protocol": protocol, "status": "plan_committed"},
-        }
     request["plan_sha256"] = digest(canonical(plan))
     receipt_hash = digest(canonical(receipt))
     acceptance = value["acceptance"]
@@ -216,28 +201,13 @@ def example(kind):
     value["dispatch_ack"].update(
         reservation_id=request["reservation_id"], plan_sha256=request["plan_sha256"]
     )
-    value["checkpoint_ack"]["reservation_id"] = request["reservation_id"]
     if kind == "libvirt":
-        value["local_completion_ack"] = value.pop("checkpoint_ack")
-        value["local_inventory_exchange"]["response"].update(
-            reservation_id=request["reservation_id"], plan_sha256=request["plan_sha256"]
-        )
-        value["upload_exchange"] = {
-            "method": "POST",
-            "path": "/api/backups/" + request["backup_id"] + "/upload",
-            "body": copy.deepcopy(request),
-            "response_status": 202,
-            "response": copy.deepcopy(value["dispatch_ack"]),
-        }
-        value["local_completion_exchange"] = {
-            "method": "POST",
-            "path": "/api/v1/agents/backups/"
-            + request["backup_id"]
-            + "/local-completion-proof",
-            "body": copy.deepcopy(proof),
-            "response_status": 202,
-            "response": copy.deepcopy(value["local_completion_ack"]),
-        }
+        # Retain the historical source/receipt/proof binding for readers.
+        # The former draft acknowledgement and proposed HTTP exchanges were
+        # never valid native admission or publication requests.
+        del value["dispatch_ack"], value["checkpoint_ack"]
+    else:
+        value["checkpoint_ack"]["reservation_id"] = request["reservation_id"]
     value["initiation_metadata"] = {
         obj["key"]: {
             "vnbui-protocol": "1",

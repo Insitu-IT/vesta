@@ -17,6 +17,12 @@ import jsonschema
 import pytest
 from ci.openapi_validation import contract_format_checker
 
+from core.legacy_settings import (
+    decode_legacy_value,
+    encode_legacy_value,
+    legacy_value_visible,
+    validate_legacy_key,
+)
 from operator_surface_contracts import apply_surface_contracts
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -225,7 +231,14 @@ def document():
                         }
                     }
                 }
-    # Seed only the reusable audited list schemas from the existing enricher.
+    # Seed the capability response that the real FastAPI router declares.
+    from routers.reports import ReportCapabilities
+
+    doc["paths"]["/api/v1/report-capabilities"]["get"]["responses"]["200"]["content"][
+        "application/json"
+    ]["schema"] = ReportCapabilities.model_json_schema()
+
+    # Seed the reusable audited list schemas from the existing enricher.
     from operator_contracts import (
         obj,
         nullable,
@@ -259,6 +272,10 @@ def document():
             "created_by_user": nullable(obj({"id": STRING, "username": STRING})),
         }
     )
+    report["properties"]["warnings"] = {
+        "type": "array",
+        "items": obj({"code": STRING, "message": STRING}),
+    }
     execution = obj(
         {
             "id": STRING,
@@ -455,8 +472,31 @@ def test_notification_logs_inbox_and_jsonb_pass_through(doc):
     assert result["recipients"] == {"legacy": True}
 
 
+@pytest.mark.parametrize(
+    "path,event,storage",
+    [
+        ("/api/v1/notifications/settings", "backup_failure", "storage_low"),
+        ("/api/v1/settings", "notify_on_failure", "notify_storage_low"),
+    ],
+)
+def test_notification_settings_request_schema_requires_booleans(
+    doc, path, event, storage
+):
+    request = doc["paths"][path]["put"]["requestBody"]["content"]["application/json"]
+    schema = request["schema"]
+    jsonschema.validate({}, schema)
+    jsonschema.validate({event: False, storage: False}, schema)
+    for value in ("false", 0, None, [], {}):
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate({event: value}, schema)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({storage: True}, schema)
+
+
 @pytest.mark.parametrize("outcome", ["completed", "empty", "value_error", "error"])
 def test_report_generation_optional_size_error_and_zero_size(doc, outcome):
+    from routers.reports import REPORT_MEDIA_TYPES
+
     report = Row(id="r", format="json", last_run_at=None)
 
     def generate(*args):
@@ -471,6 +511,7 @@ def test_report_generation_optional_size_error_and_zero_size(doc, outcome):
         "generate_report",
         dict(report_id="r", current_user=Row(id="u"), db=DB([report])),
         generate_report_content=generate,
+        REPORT_MEDIA_TYPES=REPORT_MEDIA_TYPES,
     )
     validate(doc, "/reports/{report_id}/generate", "post", result)
     assert ("file_size_bytes" in result) == (outcome == "completed")
@@ -478,6 +519,8 @@ def test_report_generation_optional_size_error_and_zero_size(doc, outcome):
 
 
 def test_report_detail_creator_role_and_missing_execution(doc):
+    from routers.reports import _report_warnings
+
     report = Row(
         id="r",
         name="Report",
@@ -498,12 +541,14 @@ def test_report_detail_creator_role_and_missing_execution(doc):
         "reports",
         "get_report",
         dict(report_id="r", current_user=user, db=DB([report], [user], [])),
+        _report_warnings=_report_warnings,
     )
     validate(doc, "/reports/{report_id}", "get", result)
     assert (
         result["created_by_user"]["role"] == "admin"
         and result["last_execution"] is None
     )
+    assert result["warnings"][0]["code"] == "unsupported_report_type"
 
 
 def test_schedule_variants_and_run_now_acknowledgement(doc):
@@ -657,15 +702,10 @@ def test_negative_envelope_controls(doc):
             jsonschema.validate(bad, schema)
 
 
-def test_stats_and_dashboard_nested_rows(doc):
-    result = invoke(
-        "stats",
-        "get_stats",
-        dict(
-            db=DB([Row()], [Row()], [], [Row()], [], [Row(size_bytes=1024)]),
-            current_user=Row(),
-        ),
-    )
+def test_stats_and_dashboard_nested_rows(doc, db_session):
+    from routers.stats import get_stats
+
+    result = asyncio.run(get_stats(db_session, Row(org_id="empty")))
     validate(doc, "/stats", "get", result)
     result = invoke(
         "dashboard",
@@ -773,8 +813,6 @@ def test_licensing_actual_status_branches_and_details(doc, monkeypatch):
 
 
 def test_legacy_config_serialization_and_setting_write(doc):
-    import json
-
     rows = [
         Row(key="a", value="3", value_type="integer"),
         Row(key="b", value="true", value_type="boolean"),
@@ -784,8 +822,10 @@ def test_legacy_config_serialization_and_setting_write(doc):
     result = invoke(
         "config",
         "get_settings",
-        dict(category=None, db=DB(rows), current_user=Row()),
-        json=json,
+        dict(category="general", db=DB(rows), current_user=Row()),
+        decode_legacy_value=decode_legacy_value,
+        legacy_value_visible=legacy_value_visible,
+        NOTIFICATION_CATEGORY="notifications",
     )
     validate(doc, "/settings", "get", result)
     assert result["settings"] == {"a": 3, "b": True, "c": [1, None], "empty": ""}
@@ -805,7 +845,11 @@ def test_legacy_config_serialization_and_setting_write(doc):
                 db=DB([row]),
                 current_user=Row(id="u"),
             ),
-            json=json,
+            encode_legacy_value=encode_legacy_value,
+            legacy_value_visible=legacy_value_visible,
+            validate_legacy_key=validate_legacy_key,
+            NOTIFICATION_CATEGORY="notifications",
+            invalidate_cache=lambda: None,
         )
         validate(doc, "/settings/{setting_id}", "put", result)
         assert result["setting"]["value"] == expected

@@ -52,20 +52,16 @@ class BackupQueueProcessor:
     Processes the backup queue, starting backups when slots are available.
     """
 
-    def __init__(
-        self, db_session_factory, backup_executor, use_real_executor: bool = True
-    ):
+    def __init__(self, db_session_factory, backup_executor):
         """
         Initialize the queue processor.
 
         Args:
             db_session_factory: Factory function to create database sessions
             backup_executor: Backup executor instance for running backups
-            use_real_executor: Whether to use real or mock backup executor
         """
         self.db_session_factory = db_session_factory
         self.backup_executor = backup_executor
-        self.use_real_executor = use_real_executor
         self._running = False
         self._task = None
         self._children = set()
@@ -92,8 +88,7 @@ class BackupQueueProcessor:
 
         # Restarted custody can be reconciled immediately. Later lost sends
         # must also be discovered, without another backend restart or producer.
-        if self.use_real_executor:
-            await self._refresh_recovery_candidates(time.monotonic(), initial=True)
+        await self._refresh_recovery_candidates(time.monotonic(), initial=True)
 
         self._running = True
         self._task = asyncio.create_task(self._process_loop())
@@ -227,7 +222,7 @@ class BackupQueueProcessor:
         }
 
     async def _process_recovery(self):
-        if not self.use_real_executor or self._stopping:
+        if self._stopping:
             return
         from core.backup_recovery import recover_original_attempt
 
@@ -272,15 +267,14 @@ class BackupQueueProcessor:
 
     async def _process_queue(self):
         """Retain the installation-wide capacity bound across tenant fan-out."""
-        if self.use_real_executor:
-            from core.scheduler_runtime import dispatch_queued_schedules
+        from core.scheduler_runtime import dispatch_queued_schedules
 
-            await dispatch_queued_schedules(
-                self.db_session_factory,
-                self.backup_executor.send_storage_transaction,
-                send_native=self.backup_executor.send_native_job,
-                limit=MAX_QUEUE_PROCESS_BATCH,
-            )
+        await dispatch_queued_schedules(
+            self.db_session_factory,
+            self.backup_executor.send_storage_transaction,
+            send_native=self.backup_executor.send_native_job,
+            limit=MAX_QUEUE_PROCESS_BATCH,
+        )
         remaining_batch = MAX_QUEUE_PROCESS_BATCH
         organizations = await run_owned_worker(self._organization_work_ids)
         candidates = await run_owned_worker(self._read_candidates, organizations)
@@ -489,10 +483,7 @@ class BackupQueueProcessor:
     def _launch_backup(self, backup_id):
         if self._stopping:
             return
-        if self.use_real_executor:
-            child = asyncio.create_task(self._execute_backup_async(backup_id))
-        else:
-            child = asyncio.create_task(self._mock_backup_execution(backup_id))
+        child = asyncio.create_task(self._execute_backup_async(backup_id))
         self._children.add(child)
         child.add_done_callback(self._children.discard)
         logger.info("Started backup %s from queue", backup_id)
@@ -510,51 +501,6 @@ class BackupQueueProcessor:
         with self.db_session_factory() as db:
             backup = db.query(Backup).filter(Backup.id == backup_id).first()
             return backup is not None and backup.authority_kind != "scheduler"
-
-    async def _mock_backup_execution(self, backup_id: str):
-        """Mock backup execution for testing/development.
-
-        Simulates backup progress updates and completes after a short delay.
-        """
-        import random
-
-        db = self.db_session_factory()
-        try:
-            backup = db.query(Backup).filter(Backup.id == backup_id).first()
-            if not backup:
-                logger.warning(f"Mock backup not found: {backup_id}")
-                return
-
-            if backup.authority_kind == "scheduler":
-                return
-
-            # Simulate progress updates
-            for progress in range(0, 101, 10):
-                backup.progress = progress
-                backup.status = "running"
-                db.commit()
-                await asyncio.sleep(0.2)  # Fast simulation
-
-            # Complete the backup
-            backup.status = "completed"
-            backup.progress = 100
-            backup.completed_at = datetime.utcnow()
-            backup.size_bytes = random.randint(100_000_000, 10_000_000_000)
-            db.commit()
-
-            logger.info(f"Mock backup completed: {backup_id}")
-        except Exception as e:
-            logger.error(f"Mock backup failed for {backup_id}: {e}")
-            try:
-                backup = db.query(Backup).filter(Backup.id == backup_id).first()
-                if backup:
-                    backup.status = "failed"
-                    backup.error_message = str(e)
-                    db.commit()
-            except Exception:
-                pass
-        finally:
-            db.close()
 
     def get_queue_status(self, db: Session) -> Dict[str, Any]:
         """

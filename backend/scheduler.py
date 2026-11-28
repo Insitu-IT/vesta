@@ -11,7 +11,6 @@ from datetime import datetime, timezone
 from typing import Optional
 import logging
 import re
-from config import settings
 from core.tenant_context import TenantContext, PlatformContext, identity
 from core.task_lifetime import SchedulerWork
 
@@ -23,8 +22,6 @@ logger = logging.getLogger(__name__)
 # Application startup owns this singleton's clock, after database validation.
 scheduler = BackgroundScheduler()
 scheduler_work = SchedulerWork()
-
-USE_REAL_BACKUP_EXECUTOR = settings.use_real_backup_executor
 
 
 def calculate_next_run(cron_expression: str) -> datetime:
@@ -65,16 +62,11 @@ def _log_system_event(
     db.commit()
 
 
-async def _run_backup_async(backup_id: str, use_real_executor: bool):
-    """Application-loop work; never share its transport with temporary loops."""
-    if use_real_executor:
-        from core.backup_executor import backup_executor
+async def _run_backup_async(backup_id: str):
+    """Run the backup on the application loop that owns the executor."""
+    from core.backup_executor import backup_executor
 
-        await backup_executor.execute_backup_and_wait(backup_id)
-    else:
-        from app import simulate_backup_execution
-
-        await simulate_backup_execution(backup_id)
+    await backup_executor.execute_backup_and_wait(backup_id)
 
 
 def execute_scheduled_backup(
@@ -257,9 +249,7 @@ def _execute_scheduled_backup_locked(
 
             prom.scheduled_backups_total.labels(schedule_id=schedule_id).inc()
 
-            scheduler_work.submit(
-                _run_backup_async, backup.id, USE_REAL_BACKUP_EXECUTOR
-            )
+            scheduler_work.submit(_run_backup_async, backup.id)
             logger.info(f"Triggered scheduled backup {backup.id} for VM {vm.name}")
 
         # Update schedule's last_run and next_run

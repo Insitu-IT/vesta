@@ -1,7 +1,5 @@
 """A missing execution flag must not manufacture completed backup records."""
 
-import importlib
-
 import pytest
 from pydantic import ValidationError
 
@@ -29,10 +27,3 @@ def test_disabled_or_invalid_execution_refuses_configuration(monkeypatch, value)
 def test_direct_settings_cannot_opt_into_simulation():
     with pytest.raises(ValidationError, match="normal installations require real"):
         Settings(_env_file=None, use_real_backup_executor=False)
-
-
-@pytest.mark.parametrize(
-    "module", ["app", "scheduler", "routers.backups", "routers.bulk"]
-)
-def test_all_product_dispatch_paths_use_validated_setting(module):
-    assert importlib.import_module(module).USE_REAL_BACKUP_EXECUTOR is True

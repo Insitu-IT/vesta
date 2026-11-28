@@ -721,27 +721,49 @@ def apply_protocol_contracts(document):
         "status": S,
         "timestamp": NT,
         "database": obj(
-            {"status": S} | fields("response_time connections max_connections", INTEGER)
+            {"status": S}
+            | fields("response_time connections max_connections", nullable(INTEGER))
         ),
         "agents": obj(
             {"status": S}
-            | fields("total online healthy", INTEGER)
+            | fields("total online healthy", nullable(INTEGER))
             | {"degraded": array(obj({"name": S, "issues": SS}))}
         ),
         "storage": obj(
-            {"status": S, "used_space": N, "backup_count": INTEGER, "note": S}
+            {
+                "status": S,
+                "used_space": nullable(N)
+                | {"description": "Completed backup bytes recorded in the catalog."},
+                "backup_count": nullable(INTEGER),
+                "note": S,
+                "scope": const("agent_staging_or_journal"),
+                "observed_at": NT
+                | {
+                    "description": (
+                        "Oldest usable server-stamped agent capacity measurement in "
+                        "the five-minute window. Null means no fresh observation."
+                    )
+                },
+            }
+            | fields(
+                "agents_total agents_measured agents_low agents_unknown",
+                nullable(INTEGER),
+            )
         ),
         "s3": obj(
             {"configured": B, "status": S}
             | fields("endpoint bucket error", nullable(S))
             | {"last_check": NT}
         ),
-        "api": obj(fields("status version")),
+        "api": obj(
+            fields("status version")
+            | {"scope": const("process_liveness"), "observed_at": T}
+        ),
         "metrics": obj(
             fields(
                 "active_backups pending_jobs failed_jobs_24h online_agents total_vms"
                 " total_backups",
-                INTEGER,
+                nullable(INTEGER),
             )
         ),
         "services": array(obj(fields("name description status"))),

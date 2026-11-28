@@ -7,8 +7,6 @@ from sqlalchemy.orm import Session
 import asyncio
 import logging
 
-from config import settings
-
 from database import get_db
 from models import Backup, VM
 from deps import get_operator_or_admin, log_activity
@@ -19,15 +17,7 @@ from core.backup_deletion import BackupDeletionError, backup_deletion_service
 
 logger = logging.getLogger(__name__)
 
-USE_REAL_BACKUP_EXECUTOR = settings.use_real_backup_executor
-
 router = APIRouter(prefix="/api/v1", tags=["bulk"])
-
-
-# Import mock backup execution (will be defined in app.py or a shared module)
-async def simulate_backup_execution(backup_id: str):
-    """Mock backup execution placeholder - imported from main app"""
-    pass
 
 
 def _resolve_bulk_vm_ids(db: Session, bulk_data: BulkBackupCreate) -> list:

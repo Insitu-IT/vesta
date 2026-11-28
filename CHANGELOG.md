@@ -1,5 +1,13 @@
 # Release notes
 
+## 6.3.0
+
+- Check which reports your installation can generate. The console uses the same catalog as the API and applies the date range you select.
+- See queued backup requests, measured agent storage and the time of the last observation in Health. Enable email alerts from Settings and use those preferences for VM and file jobs.
+- Update integrations at your own pace. The API, agent and operator CLI now identify older operations and point to their replacements.
+
+[Operator API guide](docs/operator-api.md) · [Operator CLI](docs/vesta-cli.md) · [Upgrade an installation](packaging/community/UPGRADES.md)
+
 ## 6.2.0
 
 - Back up named Linux directories to a versioned S3 bucket from the console. Start a job now, schedule it in UTC and check the last successful recovery point.

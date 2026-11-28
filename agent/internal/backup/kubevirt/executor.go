@@ -178,7 +178,9 @@ func (e *Executor) StartBackup(req *models.BackupRequest) (*models.BackupProgres
 	return progress, nil
 }
 
-func (e *Executor) StartUpload(backupID, outputPath string) (*models.BackupProgress, error) {
+var _ backup.LegacyUploadExecutor = (*Executor)(nil)
+
+func (e *Executor) StartUpload(_, _ string) (*models.BackupProgress, error) {
 	return nil, backup.ErrUploadNotApplicable
 }
 

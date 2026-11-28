@@ -205,6 +205,20 @@ def _get_value_type(category: str, key: str, default: Any) -> str:
     return "string"
 
 
+def resolve_setting(category, key, value, default, value_type=None):
+    """Resolve an already-loaded database value, then the deployment and default."""
+    if value_type is None:
+        value_type = _get_value_type(category, key, default)
+    if value is not None and value != "":
+        return _convert_value(value, value_type)
+    env_var = ENV_MAPPING.get((category, key))
+    if env_var:
+        env_value = os.getenv(env_var)
+        if env_value is not None and env_value != "":
+            return _convert_value(env_value, value_type)
+    return default
+
+
 def get_setting(
     category: str,
     key: str,
@@ -233,28 +247,15 @@ def get_setting(
     if default is None:
         default = DEFAULTS.get((category, key))
 
-    cache_key = f"{category}:{key}"
-
-    # Try database first
+    value = None
     if db is not None:
         if not _is_cache_valid():
             _refresh_cache(db)
-
-        if cache_key in _settings_cache:
-            cached = _settings_cache[cache_key]
+        cached = _settings_cache.get(f"{category}:{key}")
+        if cached is not None:
             value = cached["value"]
-            if value is not None and value != "":
-                return _convert_value(value, value_type)
 
-    # Try environment variable
-    env_var = ENV_MAPPING.get((category, key))
-    if env_var:
-        env_value = os.getenv(env_var)
-        if env_value is not None and env_value != "":
-            return _convert_value(env_value, value_type)
-
-    # Return default
-    return default
+    return resolve_setting(category, key, value, default, value_type)
 
 
 def get_setting_with_db(

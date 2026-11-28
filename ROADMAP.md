@@ -25,4 +25,6 @@ We plan a deployment option for people who run only libvirt/KVM and want to host
 
 The console and operator API already show backup readiness for the selected VM. Next we plan to cover more storage configurations, give automation clients clearer recovery information, and simplify repeated setup steps. We also plan to improve keyboard navigation, translations and right-to-left layouts in the console.
 
+We plan to retire the documented compatibility routes in a future breaking API release. Current versions expose migration guidance and local usage metrics so you can find and update scripts before a removal date is announced. [API migration guide](docs/operator-api.md#deprecated-operations)
+
 Follow [GitHub Issues](https://github.com/Insitu-IT/vesta/issues) for open work and [release notes](CHANGELOG.md) for shipped changes. To contribute results from a storage stack or guest you use, include the release, driver, volume mode, backup and restore results using disposable data. [Contribution guide](CONTRIBUTING.md)

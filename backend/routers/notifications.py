@@ -1,5 +1,5 @@
 """
-Email notification rules and testing endpoints.
+Notification settings, email history, and legacy rule metadata.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -7,10 +7,18 @@ from sqlalchemy.orm import Session
 from datetime import datetime
 from typing import Optional
 
+from core.notification_settings import (
+    INBOX_FIELDS,
+    notification_patch,
+    read_notification_settings,
+    store_notification_preferences,
+)
+from core.settings_reader import invalidate_cache
 from database import get_db
 from models import NotificationRule, NotificationLog
-from deps import get_current_user, get_admin_user, check_role, log_activity, iso_utc
+from deps import get_current_user, check_role, log_activity, iso_utc
 from deps import get_installation_admin, get_installation_db
+from routers.mail_diagnostics import send_test_email
 
 router = APIRouter(prefix="/api/v1", tags=["notifications"])
 
@@ -21,7 +29,7 @@ async def create_notification_rule(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Create a notification rule"""
+    """Store legacy rule metadata. Delivery uses installation notification settings."""
     check_role(current_user, ["admin", "operator"])
 
     rule = NotificationRule(
@@ -64,7 +72,7 @@ async def list_notification_rules(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """List notification rules"""
+    """List legacy rule metadata retained for compatibility."""
     query = db.query(NotificationRule)
     if event_type:
         query = query.filter(NotificationRule.event_type == event_type)
@@ -89,7 +97,7 @@ async def list_notification_rules(
 async def get_notification_rule(
     rule_id: str, current_user=Depends(get_current_user), db: Session = Depends(get_db)
 ):
-    """Get notification rule details"""
+    """Retrieve legacy rule metadata retained for compatibility."""
     rule = db.query(NotificationRule).filter(NotificationRule.id == rule_id).first()
     if not rule:
         raise HTTPException(status_code=404, detail="Notification rule not found")
@@ -114,7 +122,7 @@ async def update_notification_rule(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Update notification rule"""
+    """Update legacy rule metadata. Delivery uses installation notification settings."""
     check_role(current_user, ["admin", "operator"])
 
     rule = db.query(NotificationRule).filter(NotificationRule.id == rule_id).first()
@@ -152,7 +160,7 @@ async def update_notification_rule(
 async def delete_notification_rule(
     rule_id: str, current_user=Depends(get_current_user), db: Session = Depends(get_db)
 ):
-    """Delete notification rule"""
+    """Delete a legacy rule metadata record."""
     check_role(current_user, ["admin", "operator"])
 
     rule = db.query(NotificationRule).filter(NotificationRule.id == rule_id).first()
@@ -181,7 +189,7 @@ async def list_notification_logs(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """List notification logs"""
+    """List dispatch history for the active organization, including recipients."""
     total = db.query(NotificationLog).count()
     logs = (
         db.query(NotificationLog)
@@ -212,73 +220,26 @@ async def list_notification_logs(
 
 @router.post("/notifications/test")
 async def test_notification(
-    test_data: dict, admin_user=Depends(get_admin_user), db: Session = Depends(get_db)
+    test_data: dict,
+    current_user=Depends(get_installation_admin),
+    db: Session = Depends(get_installation_db),
 ):
-    """
-    Send a test notification email (admin only).
-
-    Validates SMTP configuration by sending a test email to the specified recipient.
-    """
-    from core.notifications import notification_service
-    from core.settings_reader import get_setting
-
-    recipient = test_data.get("recipient")
-    if not recipient:
-        raise HTTPException(status_code=400, detail="Recipient email required")
-
-    # Get SMTP config
-    config = {
-        "enabled": get_setting("notifications", "email_enabled", False, "boolean", db),
-        "server": get_setting("notifications", "smtp_server", "", "string", db),
-        "port": get_setting("notifications", "smtp_port", 587, "integer", db),
-        "username": get_setting("notifications", "smtp_username", "", "string", db),
-        "password": get_setting("notifications", "smtp_password", "", "string", db),
-        "from_email": get_setting("notifications", "smtp_from", "", "string", db),
-        "use_tls": get_setting("notifications", "smtp_use_tls", True, "boolean", db),
-    }
-
-    if not config["enabled"]:
-        raise HTTPException(status_code=400, detail="Email notifications are disabled")
-    if not config["server"]:
-        raise HTTPException(status_code=400, detail="SMTP server not configured")
-    if not config["from_email"]:
-        raise HTTPException(status_code=400, detail="SMTP from address not configured")
-
-    try:
-        success = await notification_service._send_email(
-            subject="vnbui Test Notification",
-            body=(
-                f"This is a test notification from vnbui backup system.\n\n"
-                f"Sent by: {admin_user.username}\n"
-                f"Timestamp: {iso_utc(datetime.utcnow())}"
-            ),
-            recipients=[recipient],
-            config=config,
-        )
-
-        if not success:
-            raise HTTPException(status_code=500, detail="Failed to send notification")
-
-        log_activity(
-            db,
-            admin_user,
-            action="notification_test_sent",
-            resource_type="notification",
-            resource_id=None,
-            details={"recipient": recipient},
-        )
-
-        return {
-            "message": "Test notification sent successfully",
-            "recipient": recipient,
-        }
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=500, detail=f"Failed to send notification: {str(e)}"
-        )
+    """Send a test notification using the installation's SMTP settings."""
+    recipient = await send_test_email(
+        db,
+        current_user.username,
+        test_data.get("recipient"),
+        failure_detail="Failed to send notification",
+    )
+    log_activity(
+        db,
+        current_user,
+        action="notification_test_sent",
+        resource_type="notification",
+        resource_id=None,
+        details={"recipient": recipient},
+    )
+    return {"message": "Test notification sent successfully", "recipient": recipient}
 
 
 # --- User-facing notification inbox endpoints ---
@@ -292,7 +253,7 @@ async def list_notifications(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """List notifications for the current user (from notification logs)."""
+    """List organization inbox entries with message and read state."""
     total = db.query(NotificationLog).count()
     logs = (
         db.query(NotificationLog)
@@ -324,28 +285,9 @@ async def get_notification_settings(
     current_user=Depends(get_installation_admin),
     db: Session = Depends(get_installation_db),
 ):
-    """Get notification preferences for the current user."""
-    from core.settings_reader import get_setting
-
-    return {
-        "settings": {
-            "email_enabled": get_setting(
-                "notifications", "email_enabled", False, "boolean", db
-            ),
-            "backup_success": get_setting(
-                "notifications", "notify_backup_success", False, "boolean", db
-            ),
-            "backup_failure": get_setting(
-                "notifications", "notify_backup_failure", True, "boolean", db
-            ),
-            "agent_offline": get_setting(
-                "notifications", "notify_agent_offline", False, "boolean", db
-            ),
-            "storage_low": get_setting(
-                "notifications", "notify_storage_low", False, "boolean", db
-            ),
-        }
-    }
+    """Get effective installation email notification preferences."""
+    settings = read_notification_settings(db)
+    return {"settings": {field: settings[key] for field, key in INBOX_FIELDS.items()}}
 
 
 @router.put("/notifications/settings")
@@ -354,35 +296,14 @@ async def update_notification_settings(
     current_user=Depends(get_installation_admin),
     db: Session = Depends(get_installation_db),
 ):
-    """Update notification preferences."""
-    from models import SystemSettings
-
-    field_map = {
-        "email_enabled": ("notifications", "email_enabled"),
-        "backup_success": ("notifications", "notify_backup_success"),
-        "backup_failure": ("notifications", "notify_backup_failure"),
-        "agent_offline": ("notifications", "notify_agent_offline"),
-        "storage_low": ("notifications", "notify_storage_low"),
-    }
-
-    for field, (category, key) in field_map.items():
-        if field in settings_data:
-            val = "true" if settings_data[field] else "false"
-            setting = (
-                db.query(SystemSettings)
-                .filter(SystemSettings.category == category, SystemSettings.key == key)
-                .first()
-            )
-            if setting:
-                setting.value = val
-                setting.updated_at = datetime.utcnow()
-            else:
-                setting = SystemSettings(
-                    category=category, key=key, value=val, value_type="boolean"
-                )
-                db.add(setting)
+    """Update installation email notification preferences."""
+    try:
+        patch = notification_patch(settings_data, INBOX_FIELDS)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    store_notification_preferences(db, patch, current_user.id)
     db.commit()
-
+    invalidate_cache()
     return {"status": "ok"}
 
 

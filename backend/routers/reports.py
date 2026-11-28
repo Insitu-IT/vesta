@@ -4,9 +4,11 @@ Reports & Export endpoints: create, list, get, update, delete, generate, downloa
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response, FileResponse
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 from datetime import datetime
 from typing import Optional, List
+from urllib.parse import quote
 import os
 import logging
 
@@ -14,26 +16,195 @@ from database import get_db
 from models import Report, ReportExecution, User
 from deps import get_current_user, get_operator_or_admin, log_activity, iso_utc
 from schemas import ReportCreate
-from core.report_generator import generate_report as generate_report_content
+from core.report_generator import (
+    DATE_RANGE_ALIASES,
+    DEFAULT_DATE_RANGE,
+    REPORT_DATE_RANGES,
+    REPORT_FORMATS,
+    REPORT_GENERATORS,
+    REPORT_MEDIA_TYPES,
+    canonical_date_range,
+    generate_report as generate_report_content,
+    parse_date_range,
+    unsupported_report_type,
+)
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1", tags=["reports"])
 
-# Valid report types and formats
-VALID_REPORT_TYPES = [
-    "backup_summary",
-    "compliance",
-    "health",
-    "activity",
-    "vm_inventory",
-    "schedule_status",
-    "failed_backups",
-    "storage_usage",
-    "agent_health",
-    "custom",
-]
-VALID_FORMATS = ["pdf", "csv", "json", "html"]
+
+class ReportTypeCapability(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    label: str
+    supports_date_range: bool
+
+
+class ReportDeliveryCapability(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    on_demand: bool
+    scheduled: bool
+    email: bool
+
+
+class ReportCapabilities(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    report_types: list[ReportTypeCapability]
+    formats: list[str]
+    date_ranges: list[str]
+    date_range_aliases: dict[str, str]
+    default_date_range: str
+    delivery: ReportDeliveryCapability
+
+
+class ReportUpdate(BaseModel):
+    name: Optional[str] = None
+    report_type: Optional[str] = None
+    schedule: Optional[str] = Field(
+        default=None, description="Read or clear a historical schedule with null."
+    )
+    format: Optional[str] = None
+    recipients: Optional[List[str]] = Field(
+        default=None,
+        description="Clear historical email recipients with an empty list.",
+    )
+    filters: Optional[dict] = None
+    enabled: Optional[bool] = None
+    date_range: Optional[str] = Field(
+        default=None, description="Compatibility alias for filters.date_range"
+    )
+
+
+def _validate_report_type(report_type: str) -> None:
+    if report_type not in REPORT_GENERATORS:
+        raise HTTPException(
+            status_code=400, detail=unsupported_report_type(report_type)
+        )
+
+
+def _validate_format(format: str) -> None:
+    if format not in REPORT_FORMATS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid format. Choose one of: {', '.join(REPORT_FORMATS)}.",
+        )
+
+
+def _validated_filters(
+    filters: dict, *, has_legacy_range: bool = False, legacy_range: Optional[str] = None
+) -> dict:
+    result = dict(filters)
+    try:
+        if has_legacy_range:
+            token = canonical_date_range(legacy_range)
+            if (
+                "date_range" in result
+                and canonical_date_range(result["date_range"]) != token
+            ):
+                raise ValueError(
+                    "date_range and filters.date_range must describe the same period."
+                )
+            result["date_range"] = token
+        if "date_range" in result:
+            result["date_range"] = canonical_date_range(result["date_range"])
+        parse_date_range(result)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return result
+
+
+def _validate_delivery(schedule, recipients, existing=None):
+    if schedule and (existing is None or schedule != existing.schedule):
+        raise HTTPException(
+            400, "Reports run on demand. Omit schedule and call the generate operation."
+        )
+    if recipients and (existing is None or recipients != existing.recipients):
+        raise HTTPException(
+            400,
+            "Download the generated report on demand. Email delivery is unavailable.",
+        )
+
+
+def _report_warnings(report: Report) -> dict:
+    warnings = []
+    generator = REPORT_GENERATORS.get(report.report_type)
+    if generator is None:
+        warnings.append(
+            {
+                "code": "unsupported_report_type",
+                "message": unsupported_report_type(report.report_type),
+            }
+        )
+    elif generator.supports_date_range:
+        try:
+            parse_date_range({} if report.filters is None else report.filters)
+        except ValueError as exc:
+            warnings.append({"code": "invalid_report_date_range", "message": str(exc)})
+    elif isinstance(report.filters, dict) and "date_range" in report.filters:
+        warnings.append(
+            {
+                "code": "report_date_range_not_applied",
+                "message": "This report shows a current snapshot. Clear the saved date range.",
+            }
+        )
+    if report.format not in REPORT_FORMATS:
+        warnings.append(
+            {
+                "code": "unsupported_report_format",
+                "message": f"Choose a supported report format: {', '.join(REPORT_FORMATS)}.",
+            }
+        )
+    if report.schedule:
+        warnings.append(
+            {
+                "code": "report_scheduling_unavailable",
+                "message": (
+                    "Stored schedules are inactive. Generate reports on demand "
+                    "and clear schedule with a null value."
+                ),
+            }
+        )
+    if report.recipients:
+        warnings.append(
+            {
+                "code": "report_email_unavailable",
+                "message": (
+                    "Stored recipients are inactive. Download the report and clear "
+                    "recipients with an empty list."
+                ),
+            }
+        )
+    return {"warnings": warnings} if warnings else {}
+
+
+@router.get(
+    "/report-capabilities",
+    response_model=ReportCapabilities,
+    operation_id="get_report_capabilities",
+)
+def get_report_capabilities(
+    current_user: User = Depends(get_current_user),
+):
+    """Discover on-demand report types, formats and date ranges."""
+    return {
+        "report_types": [
+            {
+                "id": report_type,
+                "label": generator.label,
+                "supports_date_range": generator.supports_date_range,
+            }
+            for report_type, generator in REPORT_GENERATORS.items()
+        ],
+        "formats": list(REPORT_FORMATS),
+        "date_ranges": list(REPORT_DATE_RANGES),
+        "date_range_aliases": DATE_RANGE_ALIASES,
+        "default_date_range": DEFAULT_DATE_RANGE,
+        "delivery": {"on_demand": True, "scheduled": False, "email": False},
+    }
 
 
 @router.post("/reports")
@@ -42,20 +213,15 @@ def create_report(
     current_user: User = Depends(get_operator_or_admin),
     db: Session = Depends(get_db),
 ):
-    """Create a new report configuration"""
-    # Validate report type
-    if report_data.report_type not in VALID_REPORT_TYPES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid report type. Must be one of: {', '.join(VALID_REPORT_TYPES)}",
-        )
-
-    # Validate format
-    if report_data.format not in VALID_FORMATS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid format. Must be one of: {', '.join(VALID_FORMATS)}",
-        )
+    """Create an on-demand report definition."""
+    _validate_delivery(report_data.schedule, report_data.recipients)
+    _validate_report_type(report_data.report_type)
+    _validate_format(report_data.format)
+    filters = _validated_filters(
+        report_data.filters or {},
+        has_legacy_range="date_range" in report_data.model_fields_set,
+        legacy_range=report_data.date_range,
+    )
 
     report = Report(
         name=report_data.name,
@@ -63,7 +229,7 @@ def create_report(
         schedule=report_data.schedule,
         format=report_data.format,
         recipients=report_data.recipients or [],
-        filters=report_data.filters or {},
+        filters=filters,
         enabled=report_data.enabled,
         created_by=current_user.id,
         created_at=datetime.utcnow(),
@@ -93,6 +259,7 @@ def create_report(
         "filters": report.filters,
         "enabled": report.enabled,
         "created_at": iso_utc(report.created_at),
+        **_report_warnings(report),
     }
 
 
@@ -132,6 +299,7 @@ def list_reports(
                     {"id": user.id, "username": user.username} if user else None
                 ),
                 "created_at": iso_utc(r.created_at),
+                **_report_warnings(r),
             }
         )
 
@@ -182,6 +350,7 @@ def get_report(
         ),
         "created_at": iso_utc(report.created_at),
         "updated_at": iso_utc(report.updated_at),
+        **_report_warnings(report),
     }
 
 
@@ -191,9 +360,8 @@ def update_report(
     name: Optional[str] = None,
     schedule: Optional[str] = None,
     format: Optional[str] = None,
-    recipients: Optional[List[str]] = None,
-    filters: Optional[dict] = None,
     enabled: Optional[bool] = None,
+    data: Optional[ReportUpdate] = None,
     current_user: User = Depends(get_operator_or_admin),
     db: Session = Depends(get_db),
 ):
@@ -203,21 +371,48 @@ def update_report(
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
 
-    # Update fields
-    if name is not None:
-        report.name = name
-    if schedule is not None:
-        report.schedule = schedule
-    if format is not None:
-        if format not in ["pdf", "csv", "json", "html"]:
-            raise HTTPException(status_code=400, detail="Invalid format")
-        report.format = format
-    if recipients is not None:
-        report.recipients = recipients
-    if filters is not None:
-        report.filters = filters
-    if enabled is not None:
-        report.enabled = enabled
+    # Retain the original query fields and embedded filters/recipients.
+    changes = {
+        key: value
+        for key, value in {
+            "name": name,
+            "schedule": schedule,
+            "format": format,
+            "enabled": enabled,
+        }.items()
+        if value is not None
+    }
+    if data is not None:
+        changes.update(
+            data.model_dump(
+                exclude_unset=True, exclude_none=True, exclude={"date_range"}
+            )
+        )
+        if "schedule" in data.model_fields_set:
+            changes["schedule"] = data.schedule
+
+    _validate_delivery(
+        changes.get("schedule"), changes.get("recipients"), existing=report
+    )
+    if "report_type" in changes:
+        _validate_report_type(changes["report_type"])
+    if "format" in changes:
+        _validate_format(changes["format"])
+    has_legacy_range = data is not None and "date_range" in data.model_fields_set
+    if "filters" in changes or has_legacy_range:
+        new_filters = changes.get("filters")
+        if new_filters is None:
+            new_filters = (
+                dict(report.filters) if isinstance(report.filters, dict) else {}
+            )
+            new_filters.pop("date_range", None)
+        changes["filters"] = _validated_filters(
+            new_filters,
+            has_legacy_range=has_legacy_range,
+            legacy_range=data.date_range if data is not None else None,
+        )
+    for key, value in changes.items():
+        setattr(report, key, value)
 
     report.updated_at = datetime.utcnow()
     db.commit()
@@ -243,6 +438,7 @@ def update_report(
         "filters": report.filters,
         "enabled": report.enabled,
         "updated_at": iso_utc(report.updated_at),
+        **_report_warnings(report),
     }
 
 
@@ -309,13 +505,7 @@ def generate_report(
         content, filename = generate_report_content(report, db)
 
         # Determine content type
-        content_types = {
-            "pdf": "application/pdf",
-            "csv": "text/csv",
-            "json": "application/json",
-            "html": "text/html",
-        }
-        content_type = content_types.get(report.format, "application/octet-stream")
+        content_type = REPORT_MEDIA_TYPES.get(report.format, "application/octet-stream")
 
         # Store in database (preferred over filesystem for K8s)
         execution.status = "completed"
@@ -326,7 +516,7 @@ def generate_report(
         execution.file_size_bytes = len(content)
 
     except ValueError as e:
-        # Unsupported report type
+        # Invalid saved configuration.
         execution.status = "failed"
         execution.completed_at = datetime.utcnow()
         execution.error_message = str(e)
@@ -484,27 +674,31 @@ def download_report(
         )
 
     # Prefer database storage, fall back to file path for legacy
-    if execution.file_content:
+    if execution.file_content is not None:
         # Serve from database
         filename = execution.file_name or f"report_{execution_id}"
         content_type = execution.content_type or "application/octet-stream"
+        safe_ascii = all(
+            32 <= ord(character) < 127 and character not in '"\\'
+            for character in filename
+        )
+        disposition = f'attachment; filename="{filename}"'
+        if not safe_ascii:
+            disposition = f"attachment; filename*=utf-8''{quote(filename, safe='')}"
         return Response(
             content=execution.file_content,
             media_type=content_type,
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers={"Content-Disposition": disposition},
         )
     elif execution.file_path and os.path.exists(execution.file_path):
         # Legacy: serve from file system
         report = db.query(Report).filter(Report.id == execution.report_id).first()
         filename = os.path.basename(execution.file_path)
-        media_types = {
-            "pdf": "application/pdf",
-            "csv": "text/csv",
-            "json": "application/json",
-            "html": "text/html",
-        }
+        extension = os.path.splitext(filename)[1].lower().lstrip(".")
         report_format = report.format if report else "pdf"
-        media_type = media_types.get(report_format, "application/octet-stream")
+        media_type = REPORT_MEDIA_TYPES.get(
+            extension, REPORT_MEDIA_TYPES.get(report_format, "application/octet-stream")
+        )
         return FileResponse(
             path=execution.file_path, filename=filename, media_type=media_type
         )

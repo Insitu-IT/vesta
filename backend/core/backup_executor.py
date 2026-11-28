@@ -1,7 +1,4 @@
-"""
-Real backup execution via agents
-Replaces mock simulate_backup_execution
-"""
+"""Execute backups through enrolled agents."""
 
 import asyncio
 import httpx

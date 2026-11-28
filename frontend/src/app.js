@@ -1435,30 +1435,12 @@ export class App {
             },
 
             // Reports
-            generateReport: () => {
-                document.getElementById('report-form')?.reset();
-                new bootstrap.Modal(document.getElementById('modal-generate-report')).show();
-            },
-
-            quickReport: async (type) => {
-                try {
-                    window.vnbui.showToast('Generating report...', 'info');
-                    const typeLabel = type.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-                    const name = `${typeLabel} - ${new Date().toISOString().split('T')[0]}`;
-                    const report = await apiClient.post('/api/v1/reports', { name, report_type: type, date_range: 'week' });
-                    const execution = await apiClient.post(`/api/v1/reports/${report.id}/generate`);
-                    window.vnbui.showToast('Report generated!', 'success');
-                    if (execution.status === 'completed') {
-                        await window.vnbui.downloadExecution(execution.execution_id);
-                    }
-                } catch (error) {
-                    window.vnbui.showToast('Failed to generate report: ' + error.message, 'error');
-                }
-            },
+            generateReport: () => window.vnbui.currentPage?.openReportEditor?.(),
+            quickReport: type => window.vnbui.currentPage?.quickReport?.(type),
 
             downloadReport: async (reportId) => {
                 try {
-                    const report = await apiClient.get(`/api/v1/reports/${reportId}`);
+                    const report = await apiClient.get(`/api/v1/reports/${encodeURIComponent(reportId)}`);
                     if (report.last_execution) {
                         await window.vnbui.downloadExecution(report.last_execution);
                     } else {
@@ -1472,7 +1454,7 @@ export class App {
             downloadExecution: async (executionId) => {
                 try {
                     const token = authService.getToken();
-                    const response = await fetch(`/api/v1/report-executions/${executionId}/download`, {
+                    const response = await fetch(`/api/v1/report-executions/${encodeURIComponent(executionId)}/download`, {
                         headers: { 'Authorization': `Bearer ${token}` }
                     });
 
@@ -1487,7 +1469,8 @@ export class App {
                     const blob = await response.blob();
                     const contentDisposition = response.headers.get('Content-Disposition');
                     const filenameMatch = contentDisposition && contentDisposition.match(/filename="?(.+?)"?$/);
-                    const filename = filenameMatch ? filenameMatch[1] : `report_${executionId}`;
+                    const encodedFilename = contentDisposition?.match(/filename\*=utf-8''([^;]+)/i);
+                    const filename = encodedFilename ? decodeURIComponent(encodedFilename[1]) : filenameMatch?.[1] || `report_${executionId}`;
 
                     const url = window.URL.createObjectURL(blob);
 
@@ -1527,7 +1510,7 @@ export class App {
             deleteReport: async (reportId, name) => {
                 if (confirm(`Delete report "${name}"?`)) {
                     try {
-                        await apiClient.delete(`/api/v1/reports/${reportId}`);
+                        await apiClient.delete(`/api/v1/reports/${encodeURIComponent(reportId)}`);
                         window.vnbui.showToast('Report deleted', 'success');
                         setTimeout(() => window.vnbui.refreshPage(), 500);
                     } catch (error) {
@@ -1536,25 +1519,7 @@ export class App {
                 }
             },
 
-            submitGenerateReport: async () => {
-                try {
-                    const type = document.getElementById('report-type').value;
-                    const dateRange = document.getElementById('report-date-range').value;
-                    const format = document.getElementById('report-format').value;
-                    const typeLabel = type.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-                    const name = `${typeLabel} - ${new Date().toISOString().split('T')[0]}`;
-                    const report = await apiClient.post('/api/v1/reports', { name, report_type: type, date_range: dateRange, format });
-                    const execution = await apiClient.post(`/api/v1/reports/${report.id}/generate`);
-                    const modal = bootstrap.Modal.getInstance(document.getElementById('modal-generate-report'));
-                    modal.hide();
-                    window.vnbui.showToast('Report generation started', 'success');
-                    if (execution.status === 'completed') {
-                        await window.vnbui.downloadExecution(execution.execution_id);
-                    }
-                } catch (error) {
-                    window.vnbui.showToast('Failed to generate report: ' + error.message, 'error');
-                }
-            },
+            submitGenerateReport: () => document.getElementById('report-form')?.requestSubmit(),
 
             // Users
             createUser: () => {
@@ -2210,22 +2175,6 @@ export class App {
                     setTimeout(() => window.vnbui.refreshPage(), 500);
                 } catch (error) {
                     window.vnbui.showToast('Failed to delete notification: ' + error.message, 'error');
-                }
-            },
-
-            saveNotificationSettings: async () => {
-                try {
-                    const settings = {
-                        email_enabled: document.getElementById('notif-email').checked,
-                        backup_success: document.getElementById('notif-backup-success').checked,
-                        backup_failure: document.getElementById('notif-backup-failure').checked,
-                        agent_offline: document.getElementById('notif-agent-offline').checked,
-                        storage_low: document.getElementById('notif-storage-low').checked
-                    };
-                    await apiClient.put('/api/v1/notifications/settings', settings);
-                    window.vnbui.showToast('Notification settings saved', 'success');
-                } catch (error) {
-                    window.vnbui.showToast('Failed to save notification settings: ' + error.message, 'error');
                 }
             },
 
