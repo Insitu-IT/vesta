@@ -466,7 +466,7 @@ class Registry:
         )
         authfile.chmod(0o600)
 
-    def run(self, args, error, *, input=None, allow_missing=False):
+    def run(self, args, error, *, input=None, allow_missing=False, local_oci=False):
         result = subprocess.run(
             ["skopeo", "--command-timeout", "15m", *args],
             input=input,
@@ -484,13 +484,18 @@ class Registry:
             re.IGNORECASE,
         ):
             return None
+        if local_oci and b"unsupported manifest MIME types" in result.stderr:
+            error += ": Skopeo rejected the local manifest media type"
         raise MirrorError(error)
 
     def inspect(self, reference, *, allow_missing=False):
+        local_oci = reference.startswith("oci:")
+        auth = [] if local_oci else ["--authfile", str(self.authfile)]
         result = self.run(
-            ["inspect", "--raw", "--authfile", str(self.authfile), reference],
+            ["inspect", "--raw", *auth, reference],
             f"Could not read verified manifest at {reference}",
             allow_missing=allow_missing,
+            local_oci=local_oci,
         )
         return None if result is None else digest(result)
 
@@ -522,7 +527,9 @@ def promote(registry, root, tag, images, verify_write=False):
     targets = {}
     for component in COMPONENTS:
         expected = images[component]
-        source = f"oci:{root / 'images' / component}:release"
+        # The verified layout has one descriptor. Skopeo 1.13 rejects named
+        # OCI references to Docker schema 2 manifests, even with this annotation.
+        source = f"oci:{root / 'images' / component}"
         package = f"docker://{REGISTRY}/{PACKAGE_ROOT}/{component}"
         target = f"{package}:{version}"
         require(
