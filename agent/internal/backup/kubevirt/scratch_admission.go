@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"io"
 	"math"
-	"reflect"
 	"strings"
 	"time"
 
@@ -64,13 +63,12 @@ func (e *Executor) sourceAvailability(ctx context.Context, r *models.StorageTran
 }
 
 func scratchIdentity(obj *unstructured.Unstructured, r *models.StorageTransactionRequest) bool {
-	a := obj.GetAnnotations()
 	return obj.GetNamespace() == r.Plan.Source.Namespace && obj.GetUID() != "" && obj.GetDeletionTimestamp() == nil &&
-		a["vnbui.insitu/reservation-id"] == r.ReservationID && a["vnbui.insitu/plan-sha256"] == r.PlanSHA256
+		kvtypes.MatchesOwnershipAnnotations(obj, scratchOwnershipFields(r))
 }
 
-func scratchAnnotations(r *models.StorageTransactionRequest) map[string]string {
-	return map[string]string{"vnbui.insitu/reservation-id": r.ReservationID, "vnbui.insitu/plan-sha256": r.PlanSHA256}
+func scratchOwnershipFields(r *models.StorageTransactionRequest) map[string]string {
+	return map[string]string{"reservation-id": r.ReservationID, "plan-sha256": r.PlanSHA256}
 }
 
 // A claim is exclusively reserved rather than optimistically dividing a free
@@ -130,7 +128,7 @@ func (e *Executor) reserveScratch(ctx context.Context, r *models.StorageTransact
 		obj := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "coordination.k8s.io/v1", "kind": "Lease", "spec": map[string]interface{}{"holderIdentity": r.ReservationID}}}
 		obj.SetName(a.LeaseName)
 		obj.SetNamespace(r.Plan.Source.Namespace)
-		obj.SetAnnotations(scratchAnnotations(r))
+		obj.SetAnnotations(kvtypes.OwnershipAnnotations(scratchOwnershipFields(r)))
 		obj.SetLabels(map[string]string{"app.kubernetes.io/managed-by": e.cfg.KubevirtPrefix()})
 		lease, err = leases.Create(ctx, obj, metav1.CreateOptions{})
 		if err != nil || !scratchIdentity(lease, r) {
@@ -191,6 +189,15 @@ func (e *Executor) reserveScratch(ctx context.Context, r *models.StorageTransact
 	return g.update(func(s *safetyState) error { s.Scratch.Initial = &sample; s.Scratch.Latest = &sample; return nil })
 }
 
+func scratchProbeContainer(a *scratchReservation) map[string]interface{} {
+	return map[string]interface{}{
+		"name": "probe", "image": a.ProbeImage, "command": []interface{}{"/vesta-agent", "-scratch-probe"},
+		"securityContext": map[string]interface{}{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": map[string]interface{}{"drop": []interface{}{"ALL"}}},
+		"resources":       map[string]interface{}{"requests": map[string]interface{}{"cpu": "5m", "memory": "16Mi"}, "limits": map[string]interface{}{"cpu": "100m", "memory": "64Mi"}},
+		"volumeMounts":    []interface{}{map[string]interface{}{"name": "scratch", "mountPath": "/scratch", "readOnly": true}},
+	}
+}
+
 func (e *Executor) ensureScratchProbe(ctx context.Context, r *models.StorageTransactionRequest, g *operationSafety) error {
 	a := g.snapshot().Scratch
 	pods := e.dynamic.Resource(exportPodResource).Namespace(r.Plan.Source.Namespace)
@@ -215,18 +222,15 @@ func (e *Executor) ensureScratchProbe(ctx context.Context, r *models.StorageTran
 		"affinity":              map[string]interface{}{"nodeAffinity": map[string]interface{}{"requiredDuringSchedulingIgnoredDuringExecution": map[string]interface{}{"nodeSelectorTerms": []interface{}{map[string]interface{}{"matchFields": []interface{}{map[string]interface{}{"key": "metadata.name", "operator": "In", "values": []interface{}{a.Node}}}}}}}},
 		"activeDeadlineSeconds": g.snapshot().Progress.Budget.RunSeconds + g.snapshot().Progress.Budget.ClosureSeconds,
 		"securityContext":       map[string]interface{}{"runAsNonRoot": true, "seccompProfile": map[string]interface{}{"type": "RuntimeDefault"}},
-		"containers": []interface{}{map[string]interface{}{"name": "probe", "image": a.ProbeImage, "command": []interface{}{"/vnbui-agent", "-scratch-probe"},
-			"securityContext": map[string]interface{}{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": map[string]interface{}{"drop": []interface{}{"ALL"}}},
-			"resources":       map[string]interface{}{"requests": map[string]interface{}{"cpu": "5m", "memory": "16Mi"}, "limits": map[string]interface{}{"cpu": "100m", "memory": "64Mi"}},
-			"volumeMounts":    []interface{}{map[string]interface{}{"name": "scratch", "mountPath": "/scratch", "readOnly": true}}}},
-		"volumes": []interface{}{map[string]interface{}{"name": "scratch", "persistentVolumeClaim": map[string]interface{}{"claimName": a.Name, "readOnly": true}}},
+		"containers":            []interface{}{scratchProbeContainer(a)},
+		"volumes":               []interface{}{map[string]interface{}{"name": "scratch", "persistentVolumeClaim": map[string]interface{}{"claimName": a.Name, "readOnly": true}}},
 	}}}
 	pod.SetName(a.ProbeName)
 	pod.SetNamespace(r.Plan.Source.Namespace)
-	pod.SetAnnotations(scratchAnnotations(r))
+	pod.SetAnnotations(kvtypes.OwnershipAnnotations(scratchOwnershipFields(r)))
 	pod.SetLabels(map[string]string{"app.kubernetes.io/managed-by": e.cfg.KubevirtPrefix(), "vesta.insitu/role": "scratch-probe"})
 	created, err := pods.Create(ctx, pod, metav1.CreateOptions{})
-	if err != nil || !validScratchProbe(created, r, a) {
+	if err != nil || !matchesScratchProbe(created, r, a, "") {
 		return fault("scratch", "scratch_probe_creation_uncertain", "uncertain")
 	}
 	return g.update(func(s *safetyState) error {
@@ -319,7 +323,11 @@ func updateScratchGrowth(s *safetyState, next operationbudget.ScratchSample) err
 }
 
 func validScratchProbe(pod *unstructured.Unstructured, r *models.StorageTransactionRequest, a *scratchReservation) bool {
-	if !scratchIdentity(pod, r) || a.ProbeImage == "" {
+	return matchesScratchProbe(pod, r, a, "/vnbui-agent")
+}
+
+func matchesScratchProbe(pod *unstructured.Unstructured, r *models.StorageTransactionRequest, a *scratchReservation, legacyCommand string) bool {
+	if pod.GetName() != a.ProbeName || !scratchIdentity(pod, r) || a.ProbeImage == "" {
 		return false
 	}
 	token, found, err := unstructured.NestedBool(pod.Object, "spec", "automountServiceAccountToken")
@@ -336,15 +344,24 @@ func validScratchProbe(pod *unstructured.Unstructured, r *models.StorageTransact
 		return false
 	}
 	c, ok := containers[0].(map[string]interface{})
-	if !ok || c["name"] != "probe" || c["image"] != a.ProbeImage || !reflect.DeepEqual(c["command"], []interface{}{"/vnbui-agent", "-scratch-probe"}) || c["args"] != nil || c["env"] != nil || c["envFrom"] != nil || c["volumeDevices"] != nil {
+	if !ok {
 		return false
 	}
-	mounts, found, err := unstructured.NestedSlice(c, "volumeMounts")
-	if err != nil || !found || len(mounts) != 1 {
+	nonRoot, _, err := unstructured.NestedBool(pod.Object, "spec", "securityContext", "runAsNonRoot")
+	profile, _, profileErr := unstructured.NestedString(pod.Object, "spec", "securityContext", "seccompProfile", "type")
+	if err != nil || !nonRoot || profileErr != nil || profile != "RuntimeDefault" {
 		return false
 	}
-	mount, ok := mounts[0].(map[string]interface{})
-	if !ok || mount["name"] != "scratch" || mount["mountPath"] != "/scratch" || mount["readOnly"] != true || mount["subPath"] != nil || mount["subPathExpr"] != nil {
+	// OpenShift SCC admission may select a namespace UID for this container.
+	// Retain the non-root boundary while comparing the remaining fields exactly.
+	uid, set, err := unstructured.NestedInt64(c, "securityContext", "runAsUser")
+	if err != nil || (set && uid <= 0) {
+		return false
+	}
+	if set {
+		unstructured.RemoveNestedField(c, "securityContext", "runAsUser")
+	}
+	if !kvtypes.MatchesWorkerContainer(c, scratchProbeContainer(a), legacyCommand) {
 		return false
 	}
 	volumes, found, err := unstructured.NestedSlice(pod.Object, "spec", "volumes")

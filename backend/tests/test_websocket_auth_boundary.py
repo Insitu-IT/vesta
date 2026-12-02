@@ -231,9 +231,19 @@ async def test_manual_admission_uses_persisted_scoped_identity(boundary, backup_
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("backup_id", [None, "backup-in-scope"])
-@pytest.mark.parametrize("public", ["vnbui", "", "other", "VNBUI"])
+@pytest.mark.parametrize(
+    ("public", "selected"),
+    [
+        ("vesta", "vesta"),
+        ("vnbui, vesta", "vesta"),
+        ("vnbui", "vnbui"),
+        ("", None),
+        ("other", None),
+        ("VESTA", None),
+    ],
+)
 async def test_authenticated_socket_selects_only_requested_public_protocol(
-    boundary, backup_id, public
+    boundary, backup_id, public, selected
 ):
     _, _, manager = boundary
     ws = MagicMock()
@@ -245,8 +255,8 @@ async def test_authenticated_socket_selects_only_requested_public_protocol(
     }
     ws.accept, ws.close, ws.send_json = AsyncMock(), AsyncMock(), AsyncMock()
     assert await realtime.connect_authenticated(ws, backup_id)
-    if public == "vnbui":
-        ws.accept.assert_awaited_once_with(subprotocol="vnbui")
+    if selected:
+        ws.accept.assert_awaited_once_with(subprotocol=selected)
     else:
         # Existing bearer-only clients remain supported; never echo credentials
         # or select an unoffered/unknown public protocol.
@@ -264,9 +274,9 @@ def test_real_asgi_handshake_selects_public_protocol_after_admission(boundary):
     with TestClient(app) as client:
         for endpoint in ("/ws", "/ws/backups/backup-in-scope"):
             with client.websocket_connect(
-                endpoint, subprotocols=["vnbui", "bearer." + token()]
+                endpoint, subprotocols=["vesta", "vnbui", "bearer." + token()]
             ) as ws:
-                assert ws.accepted_subprotocol == "vnbui"
+                assert ws.accepted_subprotocol == "vesta"
                 assert ws.receive_json()["type"] == "connection"
                 if endpoint != "/ws":
                     assert ws.receive_json()["type"] == "connected"
@@ -274,7 +284,7 @@ def test_real_asgi_handshake_selects_public_protocol_after_admission(boundary):
                 assert ws.receive_text() == "pong"
             with pytest.raises(WebSocketDisconnect) as failure:
                 with client.websocket_connect(
-                    endpoint, subprotocols=["vnbui", "bearer.invalid-token"]
+                    endpoint, subprotocols=["vesta", "vnbui", "bearer.invalid-token"]
                 ):
                     pytest.fail("Invalid credentials passed the handshake")
             assert failure.value.code == 1008

@@ -6,6 +6,18 @@ import (
 	"strings"
 )
 
+// S3Config holds S3 connection configuration.
+type S3Config struct {
+	Endpoint    string
+	Bucket      string
+	Region      string
+	AccessKey   string
+	SecretKey   string
+	Prefix      string
+	UseSSL      bool
+	DeleteLocal bool
+}
+
 // ParseS3Config normalizes the heartbeat S3 contract into the form expected by
 // minio-go. Both backup providers use this function so a heartbeat cannot mean
 // different things depending on which provider receives it.

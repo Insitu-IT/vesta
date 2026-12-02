@@ -1,5 +1,16 @@
 # Release notes
 
+## 6.4.0
+
+- Install one agent RPM per EL major for file servers and native libvirt hosts. Agents report which workloads are available. The native executor starts correctly on supported libvirt stacks.
+- Browse VM and file backups together, filter the list and open recovery details in place. Switching the console language keeps the current page open.
+- Choose a small online installer or take the offline kit and all three images into a disconnected cluster. Licenses and software inventories are available separately from optional third-party source.
+- On a fresh installation, `./vesta check` tells you which first-administrator password rules need attention before it creates cluster resources.
+- New installs use Vesta names in commands, metrics, service paths and API headers. The standard images include updated Alpine, Debian and Python runtime packages.
+- Integrations can use the current activity, health, settings and recovery routes and cursor-based updates. This release removes the compatibility routes announced in 6.3.0. Check saved scripts before updating. [API guide](docs/operator-api.md)
+
+[Choose a download](packaging/community/DOWNLOADS.md) · [Upgrade an installation](packaging/community/UPGRADES.md)
+
 ## 6.3.0
 
 - Check which reports your installation can generate. The console uses the same catalog as the API and applies the date range you select.

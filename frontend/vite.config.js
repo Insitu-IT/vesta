@@ -6,9 +6,9 @@ import { thirdPartyNotices } from './scripts/third-party-notices.mjs';
 // Read version from package.json (single source of truth)
 const packageJson = JSON.parse(readFileSync(path.join(__dirname, 'package.json'), 'utf-8'));
 const buildDate = new Date().toISOString().split('T')[0];
-const artifactEdition = process.env.VNBUI_ARTIFACT_EDITION || 'community';
+const artifactEdition = process.env.VESTA_ARTIFACT_EDITION || process.env.VNBUI_ARTIFACT_EDITION || 'community';
 if (!['community', 'commercial'].includes(artifactEdition)) {
-  throw new Error('VNBUI_ARTIFACT_EDITION must be community or commercial');
+  throw new Error('VESTA_ARTIFACT_EDITION must be community or commercial');
 }
 
 const privateFrontend = path.resolve(__dirname, '../commercial/frontend');
@@ -25,7 +25,7 @@ export default defineConfig({
   root: __dirname,
   base: '/',
   define: {
-    '__VNBUI_COMMERCIAL_UI__': JSON.stringify(commercial),
+    '__VESTA_COMMERCIAL_UI__': JSON.stringify(commercial),
     'import.meta.env.VITE_VERSION': JSON.stringify(packageJson.version),
     'import.meta.env.VITE_BUILD_DATE': JSON.stringify(buildDate)
   },

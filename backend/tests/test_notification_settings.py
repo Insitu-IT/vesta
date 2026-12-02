@@ -13,7 +13,14 @@ import database
 from core import notifications, settings_reader
 from core.settings_reader import invalidate_cache
 from deps import get_current_user
-from models import ActivityLog, OrganizationDefault, SystemSettings, User
+from models import (
+    ActivityLog,
+    NotificationRule,
+    Organization,
+    OrganizationDefault,
+    SystemSettings,
+    User,
+)
 from routers import config, mail_diagnostics, notifications as notification_routes
 
 
@@ -251,8 +258,8 @@ async def test_validation_is_atomic_and_historical_rows_remain_readable(
                 "notify_backup_failure": False,
             },
         ),
-        (f"settings/{alias.id}", {"value": None}),
-        (f"settings/{storage.id}", {"value": True}),
+        ("settings", {"notify_backup_failure": None}),
+        ("settings", {"notify_storage_low": True}),
     ):
         reply = await api.put(path, json=body)
         assert reply.status_code == 400
@@ -261,12 +268,8 @@ async def test_validation_is_atomic_and_historical_rows_remain_readable(
     assert "maintenance_mode" not in result
     assert result["notify_on_failure"] is True
 
-    reply = await api.put(f"settings/{alias.id}", json={"value": False})
-    assert reply.json()["setting"] == {
-        "id": alias.id,
-        "key": alias.key,
-        "value": "false",
-    }
+    reply = await api.put("settings", json={"notify_backup_failure": False})
+    assert reply.json()["updated_count"] == 1
     assert (await api.get("notifications/settings")).json()["settings"][
         "backup_failure"
     ] is False
@@ -278,27 +281,62 @@ async def test_validation_is_atomic_and_historical_rows_remain_readable(
 
 
 @pytest.mark.asyncio
-async def test_legacy_rule_metadata_retains_crud_and_has_no_dispatch_effect(
+async def test_rule_history_exports_saved_metadata_without_affecting_dispatch(
     api, db_session, monkeypatch
 ):
-    created = await api.post(
-        "notifications/rules",
-        json={
-            "name": "legacy",
-            "event_type": "backup_failure",
-            "enabled": True,
-            "recipients": ["legacy@example.invalid"],
-        },
+    user = db_session.query(User).filter_by(username="notification-settings-test").one()
+    other = Organization(name="Other notification organization")
+    db_session.add(other)
+    db_session.flush()
+    db_session.add_all(
+        [
+            NotificationRule(
+                id="expected",
+                org_id=user.org_id,
+                name="legacy",
+                event_type="backup_failure",
+                recipients=["legacy@example.invalid"],
+                conditions={"nested": {"legacy": [True, None]}},
+                template="Saved text",
+                created_by=user.id,
+                created_at=datetime(2026, 11, 28),
+            ),
+            NotificationRule(
+                id="second",
+                org_id=user.org_id,
+                name="second",
+                event_type="backup_failure",
+                created_by=user.id,
+                created_at=datetime(2026, 11, 28),
+            ),
+            NotificationRule(
+                id="foreign",
+                org_id=other.id,
+                name="foreign",
+                event_type="backup_failure",
+                created_by=user.id,
+                created_at=datetime(2026, 11, 28),
+            ),
+        ]
     )
-    assert created.status_code == 201
-    rule_id = created.json()["id"]
-    rule_path = f"notifications/rules/{rule_id}"
-    assert (await api.get("notifications/rules")).json()[0]["id"] == rule_id
-    assert (await api.get(rule_path)).json()["recipients"] == ["legacy@example.invalid"]
-    result = await api.put(rule_path, json={"name": "corrected"})
-    assert result.status_code == 200
-    stored = (await api.get(rule_path)).json()
-    assert stored["name"] == "corrected" and stored["enabled"] is True
+    db_session.commit()
+    path = "notifications/rule-history"
+    page = (
+        await api.get(path, params={"limit": 1, "event_type": "backup_failure"})
+    ).json()
+    item = page["items"][0]
+    assert page["has_more"] and item["id"] == "expected"
+    assert item["recipients"] == ["legacy@example.invalid"]
+    assert item["conditions"] == {"nested": {"legacy": [True, None]}}
+    assert (
+        item["template"] == "Saved text"
+        and item["created_at"] == "2026-11-28T00:00:00Z"
+    )
+    next_page = (await api.get(path, params={"skip": 1, "limit": 2})).json()
+    assert [rule["id"] for rule in next_page["items"]] == ["second"]
+    assert not next_page["has_more"]
+    assert (await api.get(path, params={"event_type": "other"})).json()["items"] == []
+    assert (await api.get(path, params={"limit": 101})).status_code == 422
 
     monkeypatch.setenv("EMAIL_NOTIFICATIONS_ENABLED", "on")
     monkeypatch.setenv("SMTP_SERVER", "smtp.example.invalid")
@@ -321,8 +359,6 @@ async def test_legacy_rule_metadata_retains_crud_and_has_no_dispatch_effect(
     assert sent == ["operator@example.invalid"]
     item = (await api.get("notifications/logs")).json()["items"][0]
     assert item["rule_id"] is None and item["recipient"] == "operator@example.invalid"
-    assert (await api.delete(rule_path)).status_code == 200
-    assert (await api.get(rule_path)).status_code == 404
 
 
 @pytest.mark.asyncio

@@ -11,7 +11,7 @@ original_flags=${GOFLAGS:-}
 case "$profile" in
     default) export CGO_ENABLED=0 ;;
     kubevirt) export CGO_ENABLED=0; export GOFLAGS="$original_flags -tags=kubevirt" ;;
-    libvirt) export CGO_ENABLED=1; export GOFLAGS="$original_flags -tags=libvirt" ;;
+    libvirt) export CGO_ENABLED=1; export GOFLAGS="$original_flags -tags=libvirt,libvirt_dlopen" ;;
     *) echo 'Unknown notice collection profile' >&2; exit 1 ;;
 esac
 test ! -e "$destination"

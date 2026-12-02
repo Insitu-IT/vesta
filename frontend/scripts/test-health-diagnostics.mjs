@@ -1,6 +1,6 @@
 import {enumLabel, storageCapacity} from '../src/utils/status-labels.js';
 import {formatRelativeTime, formatSize} from '../src/utils/format.js';
-import {agentProvider, selectedNamespaces} from '../src/utils/agent-scope.js';
+import * as agentScope from '../src/utils/agent-scope.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -22,7 +22,7 @@ const module = new vm.SourceTextModule(fs.readFileSync(
     new URL('../src/pages/health.js', import.meta.url), 'utf8'), {context});
 await module.link(specifier => {
     const values = specifier.includes('status-labels') ? {enumLabel: (value, domain) => enumLabel(value, domain, context.window.t), storageCapacity}
-            : specifier.includes('agent-scope') ? {agentProvider, selectedNamespaces}
+            : specifier.includes('agent-scope') ? agentScope
             : specifier.includes('format.js') ? {formatRelativeTime, formatSize}
             : specifier.includes('client') ? {apiClient}
         : specifier.includes('auth.service') ? {authService: {hasRole: wanted => role === wanted}}

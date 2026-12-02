@@ -1,36 +1,61 @@
-"""The published migration guidance matches mounted HTTP behavior."""
-
-from types import SimpleNamespace
+"""Verify retirement on the installed operator routes and documented contract."""
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import pytest
 
-from core.api_lifecycle import DEPRECATION_DATE, GUIDE, OPERATIONS, describe_lifecycle
-from core.metrics import REGISTRY
-from core.tenant_context import TenantContext
-from database import get_db
-from deps import get_admin_user, get_current_user
-from middleware import RequestLoggingMiddleware
-from routers import notifications, realtime, s3_import
+REMOVED = (
+    ("GET", "/activity/unified"),
+    ("GET", "/health/agents"),
+    ("GET", "/health/backups"),
+    ("GET", "/health/system"),
+    ("GET", "/health/detailed"),
+    ("GET", "/stats"),
+    ("GET", "/s3/discover"),
+    ("POST", "/s3/import"),
+    ("PUT", "/settings/{setting_id}"),
+    ("POST", "/backups/{backup_id}/retry-upload"),
+    ("GET", "/notifications/rules"),
+    ("POST", "/notifications/rules"),
+    ("GET", "/notifications/rules/{rule_id}"),
+    ("PUT", "/notifications/rules/{rule_id}"),
+    ("DELETE", "/notifications/rules/{rule_id}"),
+)
 
 
-def test_openapi_operations_and_realtime_parameter_have_scoped_replacements():
+def test_openapi_removes_expired_operations_and_keeps_their_replacements():
     from app import app
 
     paths = app.openapi()["paths"]
-    for (method, path), entry in OPERATIONS.items():
-        operation = paths[path][method.lower()]
-        assert operation["deprecated"] is True
-        assert operation["x-vesta-lifecycle"] == entry.metadata()
-        if entry.replacement:
-            next_method, next_path = entry.replacement
-            assert not paths[next_path][next_method.lower()].get("deprecated")
+    for method, path in REMOVED:
+        assert method.lower() not in paths.get("/api/v1" + path, {})
+    for method, path in (
+        ("get", "/activity"),
+        ("get", "/health"),
+        ("get", "/health/diagnostics"),
+        ("post", "/health/agents/{agent_id}/heartbeat"),
+        ("post", "/agents/backups/{backup_id}/storage-control"),
+        ("get", "/dashboard/summary"),
+        ("post", "/recovery/s3/discover"),
+        ("post", "/recovery/s3/points/{backup_id}/preview"),
+        ("post", "/recovery/s3/points/{backup_id}/restore"),
+        ("put", "/settings"),
+        ("put", "/settings/v3"),
+        ("post", "/backups/{backup_id}/resume"),
+        ("get", "/notifications"),
+        ("get", "/notifications/logs"),
+        ("get", "/notifications/rule-history"),
+        ("get", "/notifications/settings"),
+    ):
+        assert method in paths["/api/v1" + path]
     stream = paths["/api/v1/updates"]["get"]
-    assert not stream.get("deprecated")
-    assert [p["name"] for p in stream["parameters"] if p.get("deprecated")] == ["since"]
-    assert (
-        paths["/api/v1/s3/import"]["post"]["x-vesta-lifecycle"]["status"] == "retired"
-    )
+    parameters = {p["name"]: p for p in stream["parameters"]}
+    assert set(parameters) == {"contract", "limit", "cursor"}
+    assert parameters["contract"]["required"] is True
+    assert parameters["contract"]["schema"]["const"] == 2
+    assert stream["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/RealtimePage"
+    }
     assert all(
         op["x-vesta-availability"] == {"profile": "demo", "disabled_status": 404}
         for path, methods in paths.items()
@@ -38,52 +63,32 @@ def test_openapi_operations_and_realtime_parameter_have_scoped_replacements():
         for op in methods.values()
         if "operationId" in op
     )
-    empty = {"paths": {}}
-    describe_lifecycle(empty)
-    assert empty == {"paths": {}}
 
 
-def test_mounted_lifecycle_for_retirement_dynamic_ids_and_realtime_modes():
-    app = FastAPI()
-    app.add_middleware(RequestLoggingMiddleware)
-    for router in (realtime.router, s3_import.router, notifications.router):
-        app.include_router(router)
-    user = SimpleNamespace(id="operator", org_id="organization", role="admin")
-    app.dependency_overrides[get_admin_user] = lambda: user
-    app.dependency_overrides[get_current_user] = lambda: user
-    # These requests exercise the real routes without an external database.
-    app.dependency_overrides[get_db] = lambda: None
-    client = TestClient(app)
+@pytest.mark.parametrize("method,path", REMOVED)
+def test_removed_api_does_not_reach_storage_or_session(method, path, monkeypatch):
+    from app import app
+    from database import get_db
+    from deps import get_current_user
 
-    def check(response, code):
-        assert response.status_code == code, response.text
-        assert response.headers["Deprecation"] == DEPRECATION_DATE
-        assert f'<{GUIDE}>; rel="deprecation"' in response.headers["Link"]
-        assert "Sunset" not in response.headers
+    def forbidden():
+        pytest.fail("Removed route reached a live database or session dependency")
 
-    check(client.post("/api/v1/s3/import"), 410)
-    del app.dependency_overrides[get_current_user]
-    del app.dependency_overrides[get_admin_user]
-    refused = client.get("/api/v1/notifications/rules/any-private-id")
-    assert refused.status_code in (401, 403)
-    check(refused, refused.status_code)
-    samples = REGISTRY.get_sample_value(
-        "vesta_api_deprecated_requests_total",
-        {
-            "method": "GET",
-            "route": "/api/v1/notifications/rules/{rule_id}",
-            "mode": "operation",
-        },
+    monkeypatch.setitem(app.dependency_overrides, get_db, forbidden)
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, forbidden)
+    url = "/api/v1" + path.format(
+        backup_id="historical-backup", setting_id="old-setting", rule_id="old-rule"
     )
-    assert samples and samples >= 1
-    app.dependency_overrides[get_current_user] = lambda: user
-    with TenantContext("00000000-0000-0000-0000-000000000001"):
-        legacy = client.get("/api/v1/updates")
-        check(legacy, 200)
-        assert isinstance(legacy.json(), list)
-        check(client.get("/api/v1/updates?since=invalid"), 400)
-        current = client.get("/api/v1/updates?contract=2")
-        assert current.status_code == 200
-        assert "next_cursor" in current.json()
-        assert "Deprecation" not in current.headers
-        assert "Deprecation" not in client.get("/api/v1/unregistered").headers
+    client = TestClient(app.router)
+    result = client.request(method, url)
+    assert result.status_code in (404, 405)
+    assert "Deprecation" not in result.headers
+
+
+def test_rule_history_requires_an_authenticated_user():
+    from routers.notifications import router
+
+    app = FastAPI()
+    app.include_router(router)
+    result = TestClient(app).get("/api/v1/notifications/rule-history")
+    assert result.status_code == 401

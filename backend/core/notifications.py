@@ -561,7 +561,7 @@ def _maybe_record_sustained_failure(
     failure visible; this adds a *distinct* streak signal so a sustained outage (the Mesh
     case: a VM failing for weeks) is distinguishable in-product from a one-off blip. The
     no-success-in-X-days angle is deliberately NOT reimplemented here — that is already the
-    `vnbui_backup_last_success_age_seconds` staleness metric.
+    `vesta_backup_last_success_age_seconds` staleness metric.
 
     Semantics:
     - Fires when the current failure plus the most recent committed terminal outcomes make

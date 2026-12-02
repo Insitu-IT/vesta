@@ -64,8 +64,6 @@ services:
     networks:
       database:
       web:
-        # DNS compatibility for previously deployed frontend images.
-        aliases: [vnbui-backend]
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:

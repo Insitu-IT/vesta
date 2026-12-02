@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install a verified local Vesta Agent RPM on a supported EL9 host.
+# Install a verified local Vesta Agent RPM on a supported EL9 or EL10 host.
 set -euo pipefail
 
 if [[ $# != 1 || ! -f $1 || $1 != *.rpm ]]; then

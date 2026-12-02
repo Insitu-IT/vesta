@@ -500,6 +500,16 @@ def test_file_capabilities_require_certification_and_retain_last_binding(install
         file_backups.bind_file_capabilities(previous, forged, trusted=False) == previous
     )
     assert file_backups.bind_file_capabilities(previous, forged, trusted=True) == forged
+    available = {**previous, "file_workload_status": "available"}
+    empty = {"provider": "none", "file_workload_status": "unconfigured"}
+    assert (
+        file_backups.bind_file_capabilities(available, empty, trusted=False)
+        == available
+    )
+    assert file_backups.bind_file_capabilities(available, empty, trusted=True) == empty
+    assert "file_workload_status" not in file_backups.bind_file_capabilities(
+        available, {"provider": "libvirt"}, trusted=True
+    )
     for endpoint in (
         "https://u@s3.example.test",
         "https://s3.example.test?secret=1",

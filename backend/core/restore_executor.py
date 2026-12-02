@@ -7,12 +7,14 @@ import asyncio
 import httpx
 import logging
 import os
+from copy import deepcopy
 from datetime import datetime
 from typing import Optional, Dict, Tuple
 
 from database import SessionLocal
 from models import Backup, Restore, VM, Agent, Organization, OrganizationDefault, User
 from config import settings
+from core.agent_scope import vm_workload_unavailable
 from core.file_agent_http import AgentPeer, FileAgentHTTP
 from core.vm_agent_peer import AgentPeerUnavailable, vm_agent_peer
 from core.task_lifetime import DispatchLifetime, owned_dispatch, run_owned_worker
@@ -31,8 +33,10 @@ class RestoreAdmissionError(RuntimeError):
     """No credential or remote authority is granted by a refused worker."""
 
 
-def admit_restore(db, restore_id, org_id, actor_id, phase):
+def admit_restore(db, restore_id, org_id, actor_id, phase, *, _receipt_only=False):
     """Refresh and lock persisted manual authority; never borrow worker authority."""
+    if _receipt_only and phase != "running":
+        raise RestoreAdmissionError("Receipt polling requires an accepted restore")
 
     def locked(model, **fields):
         return (
@@ -83,6 +87,7 @@ def admit_restore(db, restore_id, org_id, actor_id, phase):
             plan["target"],
             lock=True,
             check_existing=False,
+            _receipt_only=_receipt_only,
         )
         return restore, None, None, agent
     backup = locked(Backup, id=restore.backup_id, org_id=org_id)
@@ -96,10 +101,17 @@ def admit_restore(db, restore_id, org_id, actor_id, phase):
     if restore.target_vm_id and not restore.restore_to_original:
         raise RestoreAdmissionError("Restore admission refused")
     agent = locked(Agent, id=vm.agent_id, org_id=org_id)
-    if agent is None or agent.status != "online":
+    if (
+        agent is None
+        or agent.status != "online"
+        or (
+            not _receipt_only
+            and vm_workload_unavailable(getattr(agent, "capabilities", None) or {})
+        )
+    ):
         raise RestoreAdmissionError("Restore admission refused")
     kubevirt_plan = getattr(restore, "kubevirt_plan", None)
-    if kubevirt_plan and kubevirt_plan.get("bundle"):
+    if not _receipt_only and kubevirt_plan and kubevirt_plan.get("bundle"):
         from core.kubevirt_restore import require_restore_capability
 
         require_restore_capability(agent, kubevirt_plan["bundle"])
@@ -317,7 +329,7 @@ class RestoreExecutor:
             from core import kubevirt_restore as restore_profile
         phase = recorded.status
         restore, backup, vm, agent = admit_restore(
-            db, restore_id, org_id, actor_id, phase
+            db, restore_id, org_id, actor_id, phase, _receipt_only=(phase == "running")
         )
         source_binding = (restore.backup_id, vm.id if vm else None, agent.id)
         plan = restore.kubevirt_plan or restore.native_plan
@@ -502,6 +514,35 @@ class RestoreExecutor:
             logger.warning("Restore command outcome uncertain")
             return None, "Restore command outcome uncertain"
 
+    def _receipt_binding(self, db, restore_id, peer, org_id, actor_id):
+        # A running restore can have a retained receipt even if the enrolled
+        # agent is currently unable to start VM work.
+        restore, _, vm, agent = admit_restore(
+            db, restore_id, org_id, actor_id, "running", _receipt_only=True
+        )
+        if self._agent_peer(db, agent) != peer:
+            raise RestoreAdmissionError("Restore monitor peer changed")
+        native_plan = getattr(restore, "native_plan", None)
+        kubevirt_plan = getattr(restore, "kubevirt_plan", None)
+        plan = native_plan or kubevirt_plan
+        if plan and (
+            plan["restore_id"] != restore_id
+            or plan["org_id"] != org_id
+            or plan["agent_id"] != agent.id
+        ):
+            raise RestoreAdmissionError("Restore monitor plan identity changed")
+        binding = (
+            restore.backup_id,
+            vm.id if vm else None,
+            restore.restore_to_original,
+            restore.target_vm_id,
+            getattr(restore, "target_vm_name", None),
+            native_plan,
+            kubevirt_plan,
+            getattr(restore, "s3_recovery", None),
+        )
+        return restore, binding
+
     async def monitor_restore(self, restore_id: str, peer: AgentPeer, org_id, actor_id):
         """
         Monitor restore progress by polling agent
@@ -512,11 +553,10 @@ class RestoreExecutor:
                 await asyncio.sleep(5)  # Poll every 5 seconds
 
                 try:
-                    restore, _, _, agent = admit_restore(
-                        db, restore_id, org_id, actor_id, "running"
+                    _, binding = self._receipt_binding(
+                        db, restore_id, peer, org_id, actor_id
                     )
-                    if self._agent_peer(db, agent) != peer:
-                        raise RestoreAdmissionError("Restore monitor peer changed")
+                    binding = deepcopy(binding)
                 except RestoreAdmissionError:
                     db.rollback()
                     break
@@ -537,10 +577,15 @@ class RestoreExecutor:
                     continue
 
                 # Update from agent response
-                restore, _, _, agent = admit_restore(
-                    db, restore_id, org_id, actor_id, "running"
-                )
-                if self._agent_peer(db, agent) != peer:
+                try:
+                    restore, current = self._receipt_binding(
+                        db, restore_id, peer, org_id, actor_id
+                    )
+                    if current != binding:
+                        raise RestoreAdmissionError(
+                            "Restore monitor source or plan changed"
+                        )
+                except RestoreAdmissionError:
                     db.rollback()
                     break
                 if getattr(restore, "kubevirt_plan", None):
@@ -552,6 +597,11 @@ class RestoreExecutor:
 
                     apply_progress(restore, status_data)
                 else:
+                    if (
+                        not isinstance(status_data, dict)
+                        or status_data.get("restore_id") != restore_id
+                    ):
+                        raise RestoreAdmissionError("Restore progress identity differs")
                     new_status = status_data.get("status", restore.status)
                     restore.status = new_status
                     restore.progress = status_data.get(

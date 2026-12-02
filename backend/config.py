@@ -3,16 +3,31 @@ Configuration management using pydantic-settings
 """
 
 from pydantic_settings import BaseSettings
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from typing import List, Optional
 from functools import lru_cache
+from os import lstat
+
+
+def default_license_keys_file():
+    # New images ship only the Vesta path. An old mount is site-supplied
+    # trust and must survive an image update, including failure to read it.
+    legacy = "/etc/vnbui/license-keys.json"
+    try:
+        lstat(legacy)
+    except FileNotFoundError:
+        return "/etc/vesta/license-keys.json"
+    except OSError:
+        # The directory could exist but be unreadable. Do not substitute keys.
+        pass
+    return legacy
 
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables"""
 
     # Application
-    app_name: str = "vnbui"
+    app_name: str = "vesta"
     environment: str = "development"
     debug: bool = False
 
@@ -53,7 +68,7 @@ class Settings(BaseSettings):
     demo_max_activity: int = 50
 
     # Offline registration trust is operator-provisioned; this URL is display-only.
-    license_keys_file: str = "/etc/vnbui/license-keys.json"
+    license_keys_file: str = Field(default_factory=default_license_keys_file)
     license_registration_url: str = "https://vestabackup.com/portal/licensing"
 
     # Database

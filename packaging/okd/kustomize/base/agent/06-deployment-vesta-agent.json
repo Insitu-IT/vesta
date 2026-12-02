@@ -72,7 +72,7 @@
               },
               {
                 "name": "journal",
-                "mountPath": "/var/lib/vnbui",
+                "mountPath": "/var/lib/vesta",
                 "readOnly": false
               },
               {
@@ -177,11 +177,15 @@
               },
               {
                 "name": "KEY_FILE_PATH",
-                "value": "/var/lib/vnbui/agent.key"
+                "value": "/var/lib/vesta/agent.key"
               },
               {
                 "name": "BACKUP_STORAGE_PATH",
-                "value": "/var/lib/vnbui/backups"
+                "value": "/var/lib/vesta/backups"
+              },
+              {
+                "name": "TLS_JOURNAL_DIR",
+                "value": "/var/lib/vesta/certs"
               },
               {
                 "name": "ENABLE_API_KEY_VALIDATION",

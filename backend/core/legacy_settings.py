@@ -9,7 +9,11 @@ from core.settings_service import SettingsService
 _V3_KEYS = (
     set(SettingsService.DEFINITIONS)
     | set(SettingsService.SECRET_DEFINITIONS)
-    | {f"VNBUI_{key.upper().replace('.', '_')}" for key in SettingsService.DEFINITIONS}
+    | {
+        f"{prefix}_{key.upper().replace('.', '_')}"
+        for key in SettingsService.DEFINITIONS
+        for prefix in ("VESTA", "VNBUI")
+    }
     | {item["env"] for item in SettingsService.SECRET_DEFINITIONS.values()}
 )
 _BOOLEAN_TRUE = {"true", "1", "yes", "on"}

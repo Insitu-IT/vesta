@@ -15,6 +15,9 @@ import tempfile
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+# GitHub runs this controller in isolated mode, with the script directory omitted.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from community_assets import release_assets  # noqa: E402
 
 REPOSITORY = "Insitu-IT/vesta"
 REPOSITORY_ID = 1473450314
@@ -161,7 +164,7 @@ class Asset:
 
 
 def select_assets(release, tag):
-    kit_name = f"vesta-community-{tag[1:]}-okd-amd64.tar.gz"
+    kit_name = release_assets(tag[1:])["offline"]
     limits = {
         "SHA256SUMS": MAX_METADATA,
         "SHA256SUMS.asc": MAX_METADATA,

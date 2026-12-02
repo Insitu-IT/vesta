@@ -14,7 +14,13 @@ from version import __version__
 
 
 @pytest.mark.asyncio
-async def test_enrolled_dns_and_leaf_before_preflight_or_request(tmp_path):
+@pytest.mark.parametrize(
+    "agent_version,path",
+    [(__version__, "/api/file-backups"), ("6.1.0", "/api/backups")],
+)
+async def test_enrolled_dns_and_leaf_before_preflight_or_request(
+    tmp_path, agent_version, path
+):
     hostname = "file-agent.test.invalid"
     ca, ca_key = PKIManager.initialize_ca()
     pki = PKIManager(ca, ca_key)
@@ -42,7 +48,7 @@ async def test_enrolled_dns_and_leaf_before_preflight_or_request(tmp_path):
             self.wfile.write(data)
 
         def do_GET(self):
-            self.reply(200, ('{"version":"' + __version__ + '"}').encode())
+            self.reply(200, ('{"version":"' + agent_version + '"}').encode())
 
         def do_POST(self):
             self.rfile.read(int(self.headers["Content-Length"]))
@@ -64,7 +70,6 @@ async def test_enrolled_dns_and_leaf_before_preflight_or_request(tmp_path):
                 "127.0.0.1", server.server_port, hostname, expected["fingerprint"]
             )
             headers = {"X-Orchestrator-Key": "synthetic-key"}
-            path = "/api/file-backups"
             for wrong in (
                 replace(peer, fingerprint=other["fingerprint"]),
                 replace(peer, hostname="different-agent.test.invalid"),

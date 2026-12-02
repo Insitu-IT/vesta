@@ -21,7 +21,7 @@ async function harness(storage = new Map()) {
         requireInstallationAccess: async () => {},
     };
     const document = {addEventListener: (name, callback) => events.set(name, callback), getElementById: id => nodes.get(id) || null, querySelector: () => null, querySelectorAll: () => []};
-    const context = vm.createContext({console, t: key => key, URL, URLSearchParams, TextEncoder, Uint8Array, crypto: webcrypto,
+    const context = vm.createContext({console, t: key => key, URL, URLSearchParams, TextEncoder, Uint8Array, AbortController, crypto: webcrypto,
         localStorage: {getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value)},
         window: {confirm: () => false, location: {origin: 'https://vesta.test', hash: '#vms'}, addEventListener() {}, t: key => key, vnbui: {}},
         document, setTimeout() {}, setInterval(callback) {intervals.push(callback); return intervals.length;}, clearInterval() {}, confirm: () => true, prompt: () => 'named-key',
@@ -418,7 +418,7 @@ test('backup and restore rows expose durable dispatch holds after request acknow
         const locale=JSON.parse(await readFile(new URL(`../public/locales/${language}.json`,import.meta.url),'utf8'));
         h.context.window.t=key=>key.split('.').reduce((value,part)=>value?.[part],locale)||key;
         const backups=new backupsModule.namespace.BackupsPage();
-        backups.backups=[{id:'backup-one',status:'pending',operator_dispatch:dispatch}];
+        backups.backups=[{kind:'vm',id:'backup-one',status:'pending',operator_dispatch:dispatch}];
         const restores=new restoresModule.namespace.RestoresPage();
         restores.restores=[{id:'restore-one',status:'pending',kubevirt_target:{namespace:'target'},operator_dispatch:dispatch}];
         for(const html of [backups.renderBackupRows(),restores.renderRestoreRows()]) {
@@ -463,10 +463,10 @@ test('pending unreserved close visibility is restricted to operators in EN and H
             h.context.window.vnbui.currentUserRole = role;
             for (const status of ['pending', 'running', 'failed', 'completed']) {
                 for (const capacity_state of ['unreserved', 'reserved', undefined]) {
-                    page.backups = [{id: 'backup-one', status, capacity_state}];
+                    page.backups = [{kind: 'vm', id: 'backup-one', status, capacity_state}];
                     const html = page.renderBackupRows();
                     const visible = ['admin', 'operator'].includes(role) && status === 'pending' && capacity_state === 'unreserved';
-                    assert.equal(html.includes('window.vnbui.closeUnreservedBackup('), visible, `${language}/${role}/${status}/${capacity_state}`);
+                    assert.equal(html.includes('data-backup-action="close"'), visible, `${language}/${role}/${status}/${capacity_state}`);
                     if (visible) assert(html.includes(locale.backups.close_unreserved));
                 }
             }

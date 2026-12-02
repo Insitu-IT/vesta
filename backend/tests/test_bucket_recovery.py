@@ -700,6 +700,110 @@ async def test_fresh_database_queues_and_executes_existing_worker(
     )
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lose_destination_scope", [False, True])
+async def test_accepted_signed_restore_reads_receipt_without_launch_authority(
+    db_session, recovery_site, monkeypatch, lose_destination_scope
+):
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+
+    import httpx
+    from sqlalchemy.orm import sessionmaker
+
+    from core import restore_executor as worker
+    from core.file_agent_http import AgentPeer, FileAgentHTTP
+
+    bucket, point, trust, admin, agent, mapping, _ = recovery_site
+    restore_point(
+        point["backup_id"],
+        RestoreRequest(trust=trust, agent_id=agent.id, **mapping),
+        admin,
+        db_session,
+        uid(),
+    )
+    restore = db_session.query(Restore).one()
+    restore.status, restore.progress = "running", 25
+    # The accepted job remains enrolled and online while its VM producer is down.
+    agent.capabilities = {
+        "provider": point["provider"],
+        "vm_workload_available": False,
+    }
+    if lose_destination_scope:
+        if point["provider"] == "kubevirt":
+            agent.metrics = {"scope": {"restore_namespaces": ["different-namespace"]}}
+        else:
+            agent.capabilities = {**agent.capabilities, "provider": "kubevirt"}
+    db_session.commit()
+    restore_id, org_id, actor_id = restore.id, admin.org_id, admin.id
+    reads_before = len(bucket.reads)
+    with pytest.raises(recovery.BucketRecoveryError):
+        worker.admit_restore(db_session, restore_id, org_id, actor_id, "running")
+    db_session.rollback()
+
+    monkeypatch.setattr(
+        worker, "SessionLocal", sessionmaker(bind=db_session.get_bind())
+    )
+    for name in ("check_point", "hydrate_request"):
+        monkeypatch.setattr(
+            recovery,
+            name,
+            MagicMock(side_effect=AssertionError("recovery material read")),
+        )
+    peer = AgentPeer("127.0.0.1", 8090, "fixture", "a" * 64, agent.id)
+    monkeypatch.setattr(worker.settings, "orchestrator_to_agent_key", "fixture-only")
+    process = worker.RestoreExecutor()
+    process.agent_tls_enabled = True
+    monkeypatch.setattr(process, "_agent_peer", lambda *_: peer)
+    path = f"/api/restores/{restore_id}"
+    response = httpx.Response(
+        200,
+        request=httpx.Request("GET", f"https://fixture.invalid{path}"),
+        json={
+            "restore_id": restore_id,
+            "status": "cleanup_required",
+            "progress_percent": 40,
+        },
+    )
+    transport = MagicMock(
+        spec=FileAgentHTTP,
+        get=AsyncMock(return_value=response),
+        post=AsyncMock(side_effect=AssertionError("restore resubmitted")),
+        aclose=AsyncMock(),
+    )
+    process.http_client = transport
+    original_sleep = asyncio.sleep
+
+    async def tick(_):
+        await original_sleep(0)
+
+    monkeypatch.setattr(worker.asyncio, "sleep", tick)
+    try:
+        # A new worker after a server restart must reattach to this accepted
+        # restore through the same entry used by the operator's Resume action.
+        result = await process.execute_restore(restore_id, org_id, actor_id)
+        if lose_destination_scope:
+            assert result == {"status": "held"} and not process.monitoring_tasks
+        else:
+            assert result is None
+            await asyncio.wait_for(process.monitoring_tasks[restore_id], 5)
+        db_session.refresh(restore)
+        if lose_destination_scope:
+            transport.get.assert_not_awaited()
+            assert (restore.status, restore.progress) == ("running", 25)
+        else:
+            transport.get.assert_awaited_once_with(
+                peer, path, headers=process._get_agent_headers(peer)
+            )
+            assert (restore.status, restore.progress) == ("cleanup_required", 40)
+        assert len(bucket.reads) == reads_before
+        recovery.check_point.assert_not_called()
+        recovery.hydrate_request.assert_not_called()
+        transport.post.assert_not_awaited()
+    finally:
+        await process.cleanup()
+
+
 def test_preview_mapping_cannot_be_omitted_from_launch(db_session, recovery_site):
     _, point, trust, admin, agent, mapping, _ = recovery_site
     plan = next(iter(mapping.values()))
@@ -757,3 +861,30 @@ def test_local_cross_org_recovery_stops_before_read_or_queue(
         == db_session.query(Restore).count()
         == 0
     )
+
+
+def test_offline_vm_workload_is_excluded_from_s3_recovery_even_with_stale_offer(
+    db_session, recovery_site
+):
+    _, point, trust, admin, agent, mapping, _ = recovery_site
+    agent.capabilities = {
+        **agent.capabilities,
+        "vm_workload_available": False,
+        "s3_recovery_restore": True,
+    }
+    db_session.commit()
+    preview = preview_point(
+        point["backup_id"], PointRequest(trust=trust), admin, db_session
+    )
+    assert agent.id not in [
+        candidate["id"] for candidate in preview["destination_agents"]
+    ]
+    with pytest.raises(HTTPException, match="online enrolled destination"):
+        restore_point(
+            point["backup_id"],
+            RestoreRequest(trust=trust, agent_id=agent.id, **mapping),
+            admin,
+            db_session,
+            uid(),
+        )
+    assert db_session.query(Restore).count() == 0

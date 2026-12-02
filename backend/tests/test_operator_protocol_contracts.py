@@ -129,9 +129,9 @@ def test_agent_details_and_vm_identity_optional_values(document, db_session):
     )
 
 
-def test_health_include_and_full_alias(document, db_session, monkeypatch):
+def test_health_include_and_full_projection(document, db_session, monkeypatch):
     from backend.tests.conftest import make_agent
-    from routers.health import get_health, get_detailed_health_deprecated
+    from routers.health import get_health
 
     agent = make_agent(db_session)
     user = SimpleNamespace(org_id=agent.org_id)
@@ -141,8 +141,9 @@ def test_health_include_and_full_alias(document, db_session, monkeypatch):
     validate(document, "/api/v1/health", "get", partial)
     # SQLite cannot execute PostgreSQL metadata query; the handler's unhealthy
     # database branch is a legitimate successful HTTP projection.
-    full = asyncio.run(get_detailed_health_deprecated(user, db_session))
-    validate(document, "/api/v1/health/detailed", "get", full)
+    full = asyncio.run(get_health(None, user, db_session))
+    validate(document, "/api/v1/health", "get", full)
+    assert {"database", "agents", "metrics", "s3"} <= full.keys()
 
 
 def test_heartbeat_keeps_nullable_s3_field_without_credentials(document):

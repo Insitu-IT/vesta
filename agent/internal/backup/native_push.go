@@ -109,6 +109,21 @@ func runNativeHelper(ctx context.Context, action string, request, result any) er
 	return runNativeHelperSource(ctx, nativePushHelper, action, request, result)
 }
 
+// CheckNativePushRuntime checks the producer's host prerequisites without touching a VM.
+func CheckNativePushRuntime(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-c", nativePushHelper, "--check-runtime")
+	configureNativeHelperProcess(cmd)
+	stderr := &nativeOutput{limit: 4096}
+	cmd.Stderr = stderr
+	cmd.WaitDelay = 5 * time.Second
+	if err := runNativeHelperCommand(cmd); err != nil {
+		return fmt.Errorf("native VM protection requires supported libvirt Python bindings, socket access and qemu-img 10.1.x: %w: %s", err, stderr.String())
+	}
+	return nil
+}
+
 func runNativeHelperSource(ctx context.Context, source, action string, request, result any) error {
 	body, err := json.Marshal(struct {
 		Action  string `json:"action"`

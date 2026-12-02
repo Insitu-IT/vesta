@@ -23,7 +23,7 @@ from core.agent_health import (
 )
 from core.backup_event_custody import generic_event_backups
 from core.native_hold_observation import observe_native_hold
-from core.storage_hold_observation import observe_storage_hold, public_safety_diagnostic
+from core.storage_hold_observation import observe_storage_hold
 from core.storage_progress_observation import observe_storage_progress
 from core.notifications import notify_backup_failure, notify_backup_success
 from core.settings_reader import get_setting
@@ -34,7 +34,6 @@ from deps import get_admin_user, get_current_user, iso_utc, verify_agent_api_key
 from fastapi import APIRouter, Depends, HTTPException, Request
 from models import (
     VM,
-    ActivityLog,
     Agent,
     Backup,
     BackupQueue,
@@ -380,51 +379,6 @@ async def prepared_receipt(
 # ============================================================================
 # HELPER FUNCTIONS
 # ============================================================================
-
-
-async def _get_agent_health_data(db: Session, org_id: str):
-    """Get health status of all agents (helper function)"""
-    agents = db.query(Agent).filter(Agent.org_id == org_id).all()
-    now = datetime.utcnow()
-    health_threshold = timedelta(minutes=5)  # Consider offline if no heartbeat in 5 min
-
-    agent_health = []
-    online_count = 0
-    offline_count = 0
-
-    for agent in agents:
-        time_since_heartbeat = now - (agent.last_heartbeat or agent.created_at)
-        is_online = time_since_heartbeat < health_threshold
-
-        if is_online:
-            online_count += 1
-        else:
-            offline_count += 1
-
-        agent_health.append(
-            {
-                "id": agent.id,
-                "hostname": agent.hostname,
-                "status": "online" if is_online else "offline",
-                "last_heartbeat": iso_utc(agent.last_heartbeat),
-                "time_since_heartbeat_seconds": int(
-                    time_since_heartbeat.total_seconds()
-                ),
-                "vm_count": sum(vm.org_id == org_id for vm in agent.vms),
-            }
-        )
-
-    return {
-        "summary": {
-            "total_agents": len(agents),
-            "online": online_count,
-            "offline": offline_count,
-            "health_percentage": round(
-                (online_count / len(agents) * 100) if agents else 100, 2
-            ),
-        },
-        "agents": agent_health,
-    }
 
 
 def _check_s3_for_backup(backup, db: Session) -> str | None:
@@ -885,14 +839,6 @@ def _log_system_event(
 
 
 # Compatibility alias for the per-agent health projection.
-@router.get("/health/agents")
-async def get_agent_health_deprecated(
-    current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
-):
-    """Legacy per-agent health view. Use consolidated health for new clients."""
-    return await _get_agent_health_data(db, current_user.org_id)
-
-
 @router.post("/health/agents/{agent_id}/heartbeat")
 async def agent_heartbeat(
     agent_id: str,
@@ -1152,255 +1098,6 @@ def get_agent_pending_jobs(
             }
             for b in running_backups
         ]
-    }
-
-
-def _public_backup_failure(backup: Backup) -> str:
-    diagnostic = public_safety_diagnostic(backup)
-    if diagnostic is not None:
-        return diagnostic["reason"].replace("_", " ").capitalize()
-    if (
-        isinstance(backup.tags, dict)
-        and backup.tags.get("error") == "pre_dispatch_refused"
-    ):
-        return "Backup refused before dispatch"
-    return "Backup failed"
-
-
-@router.get("/health/backups")
-async def get_backup_health_deprecated(
-    current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
-):
-    """Legacy backup health and recent failures view."""
-    now = datetime.utcnow()
-    last_24h = now - timedelta(hours=24)
-    last_7d = now - timedelta(days=7)
-    org_id = current_user.org_id
-    backups = db.query(Backup).filter(Backup.org_id == org_id)
-
-    # Total backups
-    total_backups = backups.with_entities(func.count(Backup.id)).scalar()
-
-    # Backups by status
-    completed_count = (
-        backups.with_entities(func.count(Backup.id))
-        .filter(Backup.status == "completed")
-        .scalar()
-    )
-    failed_count = (
-        backups.with_entities(func.count(Backup.id))
-        .filter(Backup.status == "failed")
-        .scalar()
-    )
-    running_count = (
-        backups.with_entities(func.count(Backup.id))
-        .filter(Backup.status == "running")
-        .scalar()
-    )
-    pending_count = (
-        backups.with_entities(func.count(Backup.id))
-        .filter(Backup.status == "pending")
-        .scalar()
-    )
-
-    # Recent failures (last 24h)
-    recent_failures = (
-        backups.with_entities(func.count(Backup.id))
-        .filter(Backup.status == "failed", Backup.created_at >= last_24h)
-        .scalar()
-    )
-
-    # Recent completions (last 24h)
-    recent_completions = (
-        backups.with_entities(func.count(Backup.id))
-        .filter(Backup.status == "completed", Backup.created_at >= last_24h)
-        .scalar()
-    )
-
-    # Old backups (past retention period)
-    old_backups = backups.filter(
-        Backup.completed_at.isnot(None), Backup.status == "completed"
-    ).all()
-
-    old_backup_count = 0
-    for backup in old_backups:
-        if backup.completed_at:
-            days_old = (now - backup.completed_at).days
-            if days_old > backup.retention_days:
-                old_backup_count += 1
-
-    # Success rate (last 7 days)
-    backups_7d = (
-        backups.with_entities(func.count(Backup.id))
-        .filter(
-            Backup.created_at >= last_7d, Backup.status.in_(["completed", "failed"])
-        )
-        .scalar()
-    )
-
-    completed_7d = (
-        backups.with_entities(func.count(Backup.id))
-        .filter(Backup.created_at >= last_7d, Backup.status == "completed")
-        .scalar()
-    )
-
-    success_rate_7d = round(
-        (completed_7d / backups_7d * 100) if backups_7d > 0 else 100, 2
-    )
-
-    # Average backup size
-    avg_size = (
-        backups.with_entities(func.avg(Backup.size_bytes))
-        .filter(Backup.size_bytes.isnot(None))
-        .scalar()
-        or 0
-    )
-
-    # Total storage used
-    total_storage = (
-        backups.with_entities(func.sum(Backup.size_bytes))
-        .filter(Backup.size_bytes.isnot(None), Backup.status == "completed")
-        .scalar()
-        or 0
-    )
-
-    # Get recent failures for details
-    recent_failed_backups = (
-        backups.filter(Backup.status == "failed", Backup.created_at >= last_24h)
-        .order_by(Backup.created_at.desc())
-        .limit(10)
-        .all()
-    )
-
-    failed_details = [
-        {
-            "id": b.id,
-            "vm_id": b.vm_id,
-            "vm_name": b.vm.name if b.vm and b.vm.org_id == org_id else "Unknown",
-            "created_at": iso_utc(b.created_at),
-            "error": _public_backup_failure(b),
-        }
-        for b in recent_failed_backups
-    ]
-
-    return {
-        "summary": {
-            "total_backups": total_backups,
-            "completed": completed_count,
-            "failed": failed_count,
-            "running": running_count,
-            "pending": pending_count,
-        },
-        "health_metrics": {
-            "recent_failures_24h": recent_failures,
-            "recent_completions_24h": recent_completions,
-            "old_backups_past_retention": old_backup_count,
-            "success_rate_7d": success_rate_7d,
-            "avg_backup_size_bytes": int(avg_size),
-            "total_storage_bytes": int(total_storage),
-        },
-        "recent_failures": failed_details,
-        "health_status": (
-            "healthy" if recent_failures < 5 and success_rate_7d > 80 else "warning"
-        ),
-    }
-
-
-@router.get("/health/system")
-async def get_system_health_deprecated(
-    current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
-):
-    """Legacy system totals and activity view."""
-    now = datetime.utcnow()
-
-    org_id = current_user.org_id
-    agents = db.query(Agent).filter(Agent.org_id == org_id).all()
-    backups = db.query(Backup).filter(Backup.org_id == org_id)
-    schedules = db.query(Schedule).filter(Schedule.org_id == org_id)
-    total_agents = len(agents)
-    total_vms = db.query(VM).filter(VM.org_id == org_id).count()
-    total_backups = backups.with_entities(func.count(Backup.id)).scalar()
-    total_schedules = schedules.with_entities(func.count(Schedule.id)).scalar()
-    total_users = db.query(User).filter(User.org_id == org_id).count()
-
-    # Active schedules
-    active_schedules = (
-        schedules.with_entities(func.count(Schedule.id))
-        .filter(Schedule.enabled.is_(True))
-        .scalar()
-    )
-
-    # Running backups
-    running_backups = (
-        backups.with_entities(func.count(Backup.id))
-        .filter(Backup.status == "running")
-        .scalar()
-    )
-
-    # Agent health
-    online_agents = 0
-    for agent in agents:
-        time_since_heartbeat = now - (agent.last_heartbeat or agent.created_at)
-        if time_since_heartbeat < timedelta(minutes=5):
-            online_agents += 1
-
-    # Recent activity (last hour)
-    last_hour = now - timedelta(hours=1)
-    recent_activity = (
-        db.query(func.count(ActivityLog.id))
-        .join(User, User.id == ActivityLog.user_id)
-        .filter(User.org_id == org_id, ActivityLog.created_at >= last_hour)
-        .scalar()
-    )
-
-    # Completed-backup catalog size
-    total_storage = (
-        backups.with_entities(func.sum(Backup.size_bytes))
-        .filter(Backup.size_bytes.isnot(None), Backup.status == "completed")
-        .scalar()
-        or 0
-    )
-
-    # Determine overall health
-    agent_health_ok = (
-        (online_agents / total_agents) >= 0.8 if total_agents > 0 else True
-    )
-
-    failed_backups_24h = (
-        backups.with_entities(func.count(Backup.id))
-        .filter(
-            Backup.status == "failed", Backup.created_at >= (now - timedelta(hours=24))
-        )
-        .scalar()
-    )
-
-    backup_health_ok = failed_backups_24h < 5
-
-    overall_health = "healthy" if agent_health_ok and backup_health_ok else "warning"
-
-    return {
-        "status": overall_health,
-        "timestamp": iso_utc(now),
-        "metrics": {
-            "agents": {
-                "total": total_agents,
-                "online": online_agents,
-                "offline": total_agents - online_agents,
-            },
-            "vms": {"total": total_vms},
-            "backups": {"total": total_backups, "running": running_backups},
-            "schedules": {
-                "total": total_schedules,
-                "active": active_schedules,
-                "inactive": total_schedules - active_schedules,
-            },
-            "users": {"total": total_users},
-            "storage": {
-                "total_bytes": int(total_storage),
-                "total_gb": round(total_storage / (1024**3), 2),
-            },
-        },
-        "activity": {"recent_actions_1h": recent_activity},
     }
 
 
@@ -1755,11 +1452,3 @@ async def get_health(
             )
         response["services"] = services
     return response
-
-
-@router.get("/health/detailed")
-async def get_detailed_health_deprecated(
-    current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
-):
-    """Legacy full health view. Observations match consolidated health without include."""
-    return await get_health(include=None, current_user=current_user, db=db)

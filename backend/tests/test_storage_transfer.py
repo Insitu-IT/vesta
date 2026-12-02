@@ -114,3 +114,39 @@ def test_malformed_agent_advertisement_refuses(profiles):
         select_transfer_profile(
             SimpleNamespace(capabilities={"provider": "kubevirt", CAPABILITY: profiles})
         )
+
+
+def test_vm_offers_are_a_snapshot_and_file_state_is_independent():
+    healthy = {
+        "provider": "libvirt",
+        "vm_workload_status": "available",
+        "vm_workload_available": True,
+        "backup_method": "native_push",
+        "incremental": True,
+        "s3_recovery_restore": True,
+        "local_output": True,
+        "managed_file_sets": ["exports"],
+        "file_workload_status": "available",
+    }
+    for new in (
+        {"provider": "libvirt", "vm_workload_status": "runtime_unavailable"},
+        {**healthy, "vm_workload_available": False},
+    ):
+        offline = refreshed_capabilities(healthy, new)
+        assert all(
+            key not in offline
+            for key in (
+                "backup_method",
+                "incremental",
+                "s3_recovery_restore",
+                "local_output",
+            )
+        )
+        assert refreshed_capabilities(offline, healthy) == healthy
+    vm_only = refreshed_capabilities(
+        healthy, {"provider": "libvirt", "backup_method": "native_push"}
+    )
+    assert "file_workload_status" not in vm_only and "managed_file_sets" not in vm_only
+    assert not refreshed_capabilities(
+        {"provider": "libvirt", "block_jobs": True}, {"provider": "none"}
+    ).get("block_jobs")

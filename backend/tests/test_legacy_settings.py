@@ -77,7 +77,7 @@ async def test_bulk_rejects_v3_and_recovery_names_before_any_write(
 
 
 @pytest.mark.asyncio
-async def test_read_hides_historical_shadows_and_id_writes_are_refused(api, db_session):
+async def test_read_hides_historical_shadows(api, db_session):
     rows = [
         SystemSettings(
             category="general", key="oidc.client_secret", value="synthetic-shadow"
@@ -96,21 +96,10 @@ async def test_read_hides_historical_shadows_and_id_writes_are_refused(api, db_s
         assert result.status_code == 200
         assert not {row.key for row in rows[:3]} & result.json()["settings"].keys()
         assert "synthetic" not in result.text and "old-typed-shadow" not in result.text
-    for row in rows[:2]:
-        for payload in ({}, {"value": "new-fixture"}):
-            result = await api.put(f"settings/{row.id}", json=payload)
-            assert result.status_code == 400
-            assert (
-                result.json()["detail"]
-                == "Use PUT /api/v1/settings/v3 for this installation setting."
-            )
-    result = await api.put(f"settings/{rows[2].id}", json={"value": "smtp-replacement"})
-    assert result.status_code == 200
-    assert result.json()["setting"]["value"] is None
     db_session.expire_all()
     assert rows[0].value == "synthetic-shadow"
     assert rows[1].value == "old-typed-shadow"
-    assert rows[2].value == "smtp-replacement"
+    assert rows[2].value == "synthetic-smtp"
     assert rows[3].value == "INFO"
 
 
@@ -135,20 +124,14 @@ async def test_legacy_scalar_forms_and_atomic_refusals(api, db_session):
             "settings", json={"maintenance_mode": True, "max_concurrent_backups": value}
         )
         assert bad.status_code == 400
-        bad = await api.put(
-            f"settings/{rows['max_concurrent_backups'].id}", json={"value": value}
-        )
-        assert bad.status_code == 400
         assert (await api.get("settings")).json()["settings"][
             "maintenance_mode"
         ] is False
     for value in ("on", "false", 1, 0):
-        set_by_id = await api.put(
-            f"settings/{rows['maintenance_mode'].id}", json={"value": value}
-        )
-        assert set_by_id.status_code == 200
-        assert set_by_id.json()["setting"]["value"] == (
-            "true" if value in ("on", 1) else "false"
+        update = await api.put("settings", json={"maintenance_mode": value})
+        assert update.status_code == 200
+        assert (await api.get("settings")).json()["settings"]["maintenance_mode"] is (
+            value in ("on", 1)
         )
     db_session.expire_all()
     assert rows["max_concurrent_backups"].value == "7"
@@ -180,3 +163,31 @@ async def test_real_typed_settings_route_owns_dotted_keys_and_encrypts(
     assert read.json()["settings"]["storage.s3.bucket"] == "fixture-bucket"
     assert read.json()["secrets"]["storage.s3.secret_key"]["configured"] is True
     assert "synthetic-key" not in read.text
+
+
+def test_storage_path_prefers_explicit_settings_over_fresh_install_default(
+    db_session, monkeypatch
+):
+    from core.settings_service import SettingsService
+    from models import SettingV3
+
+    monkeypatch.delenv("VESTA_STORAGE_PATH", raising=False)
+    monkeypatch.delenv("VNBUI_STORAGE_PATH", raising=False)
+    service = SettingsService(db_session)
+
+    def assert_path(path):
+        assert service.get("storage.path") == path
+        assert service.get_many(["storage.path"]) == {"storage.path": path}
+
+    assert_path("/var/lib/vnbui/backups")
+    db_session.add(
+        SettingV3(key="storage.path", value="/var/lib/vesta/backups", source="default")
+    )
+    db_session.commit()
+    assert_path("/var/lib/vesta/backups")
+    monkeypatch.setenv("VNBUI_STORAGE_PATH", "/existing/env/storage")
+    assert_path("/existing/env/storage")
+    monkeypatch.setenv("VESTA_STORAGE_PATH", "/configured/storage")
+    assert_path("/configured/storage")
+    service.set("storage.path", "/actual/persisted/storage")
+    assert_path("/actual/persisted/storage")

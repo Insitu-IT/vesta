@@ -4,10 +4,9 @@ First upload belongs to the source-specific transaction handshake. Recovery of
 an already dispatched producer requires D07 evidence, not a status/path test.
 """
 
-from fastapi import HTTPException
 from uuid import UUID
 
-from models import ActivityLog, Agent, Backup, Organization, S3Publication, User, VM
+from models import Agent, Backup, Organization, S3Publication, User, VM
 
 
 def inspect_upload_handoff(db, backup_id, org_id, initiating_user_id, origin):
@@ -79,79 +78,6 @@ def _identifier(value):
         return isinstance(value, str) and str(UUID(value)) == value
     except (ValueError, TypeError, AttributeError):
         return False
-
-
-def record_retry_hold(db, backup_id, org_id, caller_id):
-    """Atomically attribute a refused replay without changing original custody.
-
-    No background job is admitted: consequently there is no delayed authority
-    snapshot that could outlive this locked check. Audit is not a work queue.
-    """
-
-    def locked(model, **fields):
-        return (
-            db.query(model)
-            .filter_by(**fields)
-            .populate_existing()
-            .with_for_update(nowait=True)
-            .one_or_none()
-        )
-
-    try:
-        org = locked(Organization, id=org_id)
-        caller = locked(User, id=caller_id, org_id=org_id)
-        if (
-            org is None
-            or org.enabled is not True
-            or caller is None
-            or caller.is_active is not True
-            or caller.role not in {"admin", "operator"}
-        ):
-            raise HTTPException(403, "Upload retry refused")
-        backup = locked(Backup, id=backup_id, org_id=org_id)
-        if backup is None:
-            raise HTTPException(404, "Backup not found")
-        initiator = locked(User, id=backup.initiating_user_id, org_id=org_id)
-        if (
-            initiator is None
-            or initiator.is_active is not True
-            or initiator.role not in {"admin", "operator"}
-        ):
-            raise HTTPException(409, "Upload retry authority unavailable")
-        vm = locked(VM, id=backup.vm_id, org_id=org_id)
-        agent = locked(Agent, id=vm.agent_id, org_id=org_id) if vm else None
-        if (
-            vm is None
-            or vm.inventory_present is not True
-            or agent is None
-            or agent.status != "online"
-        ):
-            raise HTTPException(409, "Upload retry source unavailable")
-        claim = locked(
-            S3Publication, backup_id=backup.id, org_id=org_id, kind="payload"
-        )
-        reason = retry_boundary(backup, claim)
-        db.add(
-            ActivityLog(
-                user_id=caller.id,
-                action="upload_retry_held",
-                resource_type="backup",
-                resource_id=backup.id,
-                details={
-                    "origin": "manual_retry",
-                    "initiating_user_id": initiator.id,
-                    "retry_caller_id": caller.id,
-                    "reason": reason,
-                    "reservation_id": claim.id if claim else None,
-                },
-            )
-        )
-        db.flush()
-        db.commit()
-        return reason
-    except BaseException:
-        db.rollback()
-        raise
 
 
 def retry_boundary(backup, claim):

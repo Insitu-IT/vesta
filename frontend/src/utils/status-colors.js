@@ -9,6 +9,7 @@ const COLORS = {
     running: 'info',
     uploading: 'info',
     upload_failed: 'warning',
+    cleanup_required: 'warning',
     upload_completed: 'success',
     failed: 'danger',
     pending: 'warning',

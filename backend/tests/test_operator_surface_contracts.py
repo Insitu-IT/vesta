@@ -19,9 +19,7 @@ from ci.openapi_validation import contract_format_checker
 
 from core.legacy_settings import (
     decode_legacy_value,
-    encode_legacy_value,
     legacy_value_visible,
-    validate_legacy_key,
 )
 from operator_surface_contracts import apply_surface_contracts
 
@@ -188,7 +186,6 @@ def document():
         "schedules",
         "reports",
         "config",
-        "stats",
         "dashboard",
         "demo",
         "licensing",
@@ -325,6 +322,9 @@ def test_all_owned_response_envelopes_are_described_and_absent_routes_not_added(
     # Existing download description is supplied by the prior enricher and intentionally preserved.
     for path, methods in doc["paths"].items():
         for method, op in methods.items():
+            if path == "/api/v1/notifications/rule-history":
+                # FastAPI generates this response directly from the Pydantic model.
+                continue
             if path.endswith("/download") or path == "/api/v1/settings/v3":
                 continue
             for status, response in op["responses"].items():
@@ -458,18 +458,6 @@ def test_notification_logs_inbox_and_jsonb_pass_through(doc):
             dict(skip=0, limit=50, db=DB([log], [log]), current_user=Row()),
         )
         validate(doc, path, "get", result)
-    # The actual manual create handler stores JSONB values without narrowing them.
-    result = invoke(
-        "notifications",
-        "create_notification_rule",
-        dict(
-            rule_data={"name": "n", "event_type": "x", "recipients": {"legacy": True}},
-            db=DB(),
-            current_user=Row(id="u"),
-        ),
-    )
-    validate(doc, "/notifications/rules", "post", result, "201")
-    assert result["recipients"] == {"legacy": True}
 
 
 @pytest.mark.parametrize(
@@ -702,11 +690,7 @@ def test_negative_envelope_controls(doc):
             jsonschema.validate(bad, schema)
 
 
-def test_stats_and_dashboard_nested_rows(doc, db_session):
-    from routers.stats import get_stats
-
-    result = asyncio.run(get_stats(db_session, Row(org_id="empty")))
-    validate(doc, "/stats", "get", result)
+def test_dashboard_nested_rows(doc):
     result = invoke(
         "dashboard",
         "get_backup_trends",
@@ -812,7 +796,7 @@ def test_licensing_actual_status_branches_and_details(doc, monkeypatch):
     validate(doc, "/licensing", "get", result)
 
 
-def test_legacy_config_serialization_and_setting_write(doc):
+def test_legacy_config_serialization(doc):
     rows = [
         Row(key="a", value="3", value_type="integer"),
         Row(key="b", value="true", value_type="boolean"),
@@ -829,30 +813,6 @@ def test_legacy_config_serialization_and_setting_write(doc):
     )
     validate(doc, "/settings", "get", result)
     assert result["settings"] == {"a": 3, "b": True, "c": [1, None], "empty": ""}
-    for kind, value, expected in (
-        ("integer", 3, "3"),
-        ("boolean", False, "false"),
-        ("json", [1, None], "[1, null]"),
-        ("string", None, "prior"),
-    ):
-        row = Row(id="s", key="key", category="general", value="prior", value_type=kind)
-        result = invoke(
-            "config",
-            "update_setting",
-            dict(
-                setting_id="s",
-                update_data={"value": value},
-                db=DB([row]),
-                current_user=Row(id="u"),
-            ),
-            encode_legacy_value=encode_legacy_value,
-            legacy_value_visible=legacy_value_visible,
-            validate_legacy_key=validate_legacy_key,
-            NOTIFICATION_CATEGORY="notifications",
-            invalidate_cache=lambda: None,
-        )
-        validate(doc, "/settings/{setting_id}", "put", result)
-        assert result["setting"]["value"] == expected
 
 
 def test_scheduler_preview_helper_full_scope_and_authority_variants(doc):

@@ -72,8 +72,45 @@ func TestScratchProbeTamperingAndGrowthStopActiveJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	pod, _ := dyn.Resource(exportPodResource).Namespace("ns").Get(context.Background(), g.snapshot().Scratch.ProbeName, metav1.GetOptions{})
+	current := g.snapshot().Scratch
+	containers, _, _ := unstructured.NestedSlice(pod.Object, "spec", "containers")
+	command, _, _ := unstructured.NestedStringSlice(containers[0].(map[string]interface{}), "command")
+	if len(command) != 2 || command[0] != "/vesta-agent" ||
+		pod.GetAnnotations()["vnbui.insitu/reservation-id"] != request.ReservationID {
+		t.Fatal("new probe is missing Vesta command or ownership metadata")
+	}
+	original := pod.DeepCopy()
+	containers[0].(map[string]interface{})["command"] = []interface{}{"/vnbui-agent", "-scratch-probe"}
+	if err := unstructured.SetNestedSlice(original.Object, containers, "spec", "containers"); err != nil {
+		t.Fatal(err)
+	}
+	if !validScratchProbe(original, request, current) || matchesScratchProbe(original, request, current, "") {
+		t.Fatal("existing probe must accept its original command without weakening creation validation")
+	}
+	// SCC can default a non-root UID on an otherwise unchanged worker.
+	sccWorker := containers[0].(map[string]interface{})
+	for _, uid := range []int64{1000720000, 0} {
+		if err := unstructured.SetNestedField(sccWorker, uid, "securityContext", "runAsUser"); err != nil {
+			t.Fatal(err)
+		}
+		if err := unstructured.SetNestedSlice(original.Object, containers, "spec", "containers"); err != nil {
+			t.Fatal(err)
+		}
+		if validScratchProbe(original, request, current) != (uid > 0) {
+			t.Fatal("unexpected probe ownership with admission-provided UID", uid)
+		}
+	}
+	unstructured.RemoveNestedField(sccWorker, "securityContext", "runAsUser")
+	if err := unstructured.SetNestedSlice(original.Object, containers, "spec", "containers"); err != nil {
+		t.Fatal(err)
+	}
+	original.SetAnnotations(map[string]string{"vnbui.insitu/reservation-id": request.ReservationID, "vesta.insitu/plan-sha256": request.PlanSHA256})
+	if validScratchProbe(original, request, current) {
+		t.Fatal("mixed ownership annotations were accepted")
+	}
+
 	changed := pod.DeepCopy()
-	containers, _, _ := unstructured.NestedSlice(changed.Object, "spec", "containers")
+	containers, _, _ = unstructured.NestedSlice(changed.Object, "spec", "containers")
 	containers[0].(map[string]interface{})["image"] = "different-image"
 	unstructured.SetNestedSlice(changed.Object, containers, "spec", "containers")
 	dyn.Tracker().Update(exportPodResource, changed, "ns")

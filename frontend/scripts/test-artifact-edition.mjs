@@ -1,6 +1,6 @@
 import editionExtension from '../src/editions/community.js';
 import {enumLabel} from '../src/utils/status-labels.js';
-import {agentProvider, selectedNamespaces} from '../src/utils/agent-scope.js';
+import * as agentScope from '../src/utils/agent-scope.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -21,7 +21,7 @@ await module.link(specifier => {
             : specifier.includes('licensing.service') ? {licensingService: {}}
             : specifier.includes('components/licensing') ? {refreshLicenseBanner() {}, renderLicenseSummary() {}, LicensingPanel: class {async load() {} render() {return '';} mount() {}}}
             : specifier.includes('context-help') ? {contextHelp: () => ''}
-            : specifier.includes('agent-scope') ? {agentProvider, selectedNamespaces}
+            : specifier.includes('agent-scope') ? agentScope
         : specifier.includes('status-labels') ? {enumLabel: (value, domain) => enumLabel(value, domain, context.window.t)}
         : specifier.includes('auth.service') ? {authService: {canManageInstallation: () => false}}
         : specifier.includes('client') ? {apiClient: {get: async () => {

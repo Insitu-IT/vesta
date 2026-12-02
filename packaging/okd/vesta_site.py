@@ -35,8 +35,15 @@ INSTALL_ROUTE_READ_LIMIT = 65536
 INSTALL_ROUTE_POLL_LIMIT = 8
 
 
-UPGRADE_TARGET = ("6.2.0", "managed_file_backups")
-UPGRADE_SOURCES = {"6.1.0": "backup_admission_pause", "6.1.1": "backup_admission_pause"}
+TARGET_SCHEMA = "managed_file_backups"
+
+
+def product_version(value):
+    if not isinstance(value, str) or not re.fullmatch(r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}", value, re.ASCII):
+        raise SiteError("A numeric product version is required for an upgrade")
+    return tuple(map(int, value.split(".")))
+
+
 RUNTIME_OBSERVATION = """
 import json
 from sqlalchemy import create_engine, text
@@ -118,13 +125,13 @@ def https(value, name, *, allow_path=False):
 
 def release_metadata(root):
     if not (root / "manifest.json").is_file():
-        raise SiteError("Run vesta from an extracted offline kit")
+        raise SiteError("Run vesta from an extracted installation kit")
     manifest = read_json(root / "manifest.json")
     if (
         manifest.get("kind") != "release"
         or manifest.get("metadata", {}).get("site_launcher") != 1
     ):
-        raise SiteError("This offline kit lacks the manifest launcher receipt")
+        raise SiteError("This installation kit lacks the manifest launcher receipt")
     return manifest["metadata"]
 
 
@@ -341,6 +348,9 @@ class Site:
             ) from None
 
     def control_secrets(self):
+        # A verified installation kit carries the backend's fresh-password policy.
+        from vesta_password_policy import fresh_admin_password_errors
+
         app_inputs = {
             "database_owner": ("DATABASE_URL",),
             "database_runtime": ("DATABASE_URL",),
@@ -355,6 +365,13 @@ class Site:
         }
         for name, keys in app_inputs.items():
             values = self.secret(self.namespace, self.names[name], keys)
+            if name == "admin":
+                errors = fresh_admin_password_errors(values["password"])
+                if errors:
+                    raise SiteError(
+                        f"Initial admin Secret {self.namespace}/{self.names[name]} "
+                        f"has an invalid password. {'. '.join(errors)}."
+                    )
             if "DATABASE_URL" in values:
                 database = urlsplit(values["DATABASE_URL"])
                 modes = parse_qs(database.query, keep_blank_values=True).get("sslmode")
@@ -568,14 +585,18 @@ class Site:
             raise SiteError("The running database or runtime role differs from the site manifest")
 
         version, revision = observed["version"], observed["revision"]
+        destination = self.metadata.get("runtime_version")
+        source_version = product_version(version)
+        if source_version > product_version(destination) or source_version < (6, 1, 0):
+            raise SiteError("The installed release is outside this kit’s upgrade range")
         stages = []
-        if (version, revision) == UPGRADE_TARGET:
+        if source_version >= (6, 2, 0) and revision == TARGET_SCHEMA:
             frontend = self._deployed_image("frontend", self.namespace)
-            if (backend, frontend) != (self.images["backend"], self.images["frontend"]):
+            if version != destination or (backend, frontend) != (self.images["backend"], self.images["frontend"]):
                 stages.append("api")
             if self.agent == "kubevirt" and self._deployed_image("agent", self.agent_namespace) != self.images["agent"]:
                 stages.append("agent")
-        elif isinstance(version, str) and UPGRADE_SOURCES.get(version) == revision and revision:
+        elif source_version[:2] == (6, 1) and revision == "backup_admission_pause":
             stages = ["upgrade", "api"]
             if self.agent == "kubevirt":
                 stages.append("agent")
@@ -587,7 +608,7 @@ class Site:
             "target": target,
             "namespace": self.namespace,
             "observed": observed,
-            "destination": {"version": UPGRADE_TARGET[0], "revision": UPGRADE_TARGET[1]},
+            "destination": {"version": destination, "revision": TARGET_SCHEMA},
             "stages": stages,
             "images": {
                 name: self.images[name]
@@ -1162,7 +1183,7 @@ def initialize(root, manifest):
     document = {
         "schema": "vesta-site/1",
         "context": "REPLACE",
-        "registry": "registry.example.org/vesta",
+        "registry": kit.COMMUNITY_REGISTRY if metadata.get("image_transport") == "ghcr" else "registry.example.org/vesta",
         "agent": "kubevirt",
         "site": config,
     }
@@ -1308,7 +1329,7 @@ def main(root):
         "plan": "validate the manifest and show the stages offline",
         "check": "run read-only checks and server-side dry-runs for a fresh installation",
         "preflight": "collect and evaluate detailed KubeVirt preflight evidence",
-        "import-images": "copy the kit images into the site registry",
+        "import-images": "mirror the pinned images into your site registry",
         "install": "install a fresh Vesta API/UI and optionally PostgreSQL",
         "configure": "apply selected S3/OIDC settings and deploy an enrolled KubeVirt agent",
         "status": "check application and agent Deployment readiness",
@@ -1414,11 +1435,20 @@ def main(root):
                     print("The site already uses the target release and schema. No rollout targets were generated.")
         elif args.command == "import-images":
             site.verify()
+            online = site.metadata.get("image_transport") == "ghcr"
+            if online and site.registry == kit.COMMUNITY_REGISTRY:
+                print("The cluster will pull the release images from GHCR by digest. No import is needed.")
+                return 0
             if not shutil.which("skopeo"):
                 raise SiteError(
                     "Install skopeo on the operator workstation to import images"
                 )
-            kit.import_images(site.root / "images", site.registry)
+            if online:
+                images = kit.image_digests(site.metadata)
+                sources = {name: f"docker://{kit.COMMUNITY_REGISTRY}/{name}@{digest}" for name, digest in images.items()}
+                kit.copy_images(images, sources, site.registry)
+            else:
+                kit.import_images(site.root / "images", site.registry)
             print("Release images imported with their pinned digests")
         elif args.command == "preflight":
             if args.vm is not None:

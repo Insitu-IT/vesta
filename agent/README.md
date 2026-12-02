@@ -4,7 +4,7 @@ Choose the agent for the platform that runs your VMs. Each host needs its own en
 
 ## Linux directories
 
-Use the file-only RPM on an Enterprise Linux host, or enable file sets on an enrolled libvirt host. The service advertises locally named directories and uploads encrypted archives directly to S3. [Connect a file set](../packaging/okd/runbooks/file-backups.md)
+Install the `vesta-agent` RPM for your Enterprise Linux major version. It can enroll a file server or libvirt host and advertises the workloads available there. Configure locally named file sets to upload encrypted archives directly to S3. [Connect a file set](../packaging/okd/runbooks/file-backups.md)
 
 ## OpenShift Virtualization and OKD
 

@@ -3,83 +3,102 @@ import { renderOperatorDispatch } from '../utils/operator-dispatch.js';
 import { renderBackupSafety } from '../utils/backup-safety.js';
 import { contextHelp } from '../components/context-help.js';
 import { enumLabel } from '../utils/status-labels.js';
-/**
- * Backups Page
- * Lists and manages backups
- */
 import { apiClient } from '../api/client.js';
 import { escapeHtml } from '../utils/security.js';
-import { loadSnapshot } from '../services/snapshot.service.js';
 import { updateService } from '../services/updates.service.js';
 import { formatRelativeTime, formatDate, formatSize, stripAnsi } from '../utils/format.js';
 import { getStatusColor } from '../utils/status-colors.js';
-import { assetResolver } from '../assets/resolver.js';
 
 const activeStatuses = ['pending', 'running', 'uploading'];
+const pageSize = 50;
+function renderSize(bytes) {
+    return `<bdi dir="ltr" class="text-nowrap">${escapeHtml(formatSize(bytes))}</bdi>`;
+}
+
+const columns = [
+    'col_target', 'col_kind', 'col_status', 'col_size',
+    'col_progress', 'col_created', 'col_expires', 'col_actions',
+];
+const tr = (key, values) => escapeHtml(window.t(key, values));
+const dash = '<span class="text-secondary">—</span>';
 
 export class BackupsPage {
     constructor() {
         this.files = new FileBackupsPanel('backups');
         this.backups = [];
-        this.loading = false;
-        this.filter = 'all'; // all, completed, failed, running
+        this.total = 0;
+        this.offset = 0;
+        this.kind = '';
+        this.status = '';
         this.searchQuery = '';
-        this.updateSubscription = null;
-        this.pollingInterval = null;
-        this._searchTimeout = null;
-        this.schedulerDecisionRequests = new Map();
+        this.expanded = new Set();
+        this.lifecycle = new AbortController();
     }
 
-    async loadData() {
-        this.loading = true;
-        let loaded = false;
-        try {
-            this.backups = await loadSnapshot('/api/v1/backups');
-            loaded = true;
-        } catch (error) {
-            console.error('Failed to load backups:', error);
-            this.backups = [];
+    async loadData({background = false} = {}) {
+        if (this.lifecycle.signal.aborted || (background && this.request)) return;
+        this.request?.abort();
+        const request = this.request = new AbortController();
+        const {signal} = request;
+        const offset = this.offset;
+        const params = {limit: pageSize, offset};
+        if (this.kind) params.kind = this.kind;
+        if (this.status) params.status = this.status;
+        if (this.searchQuery) params.search = this.searchQuery;
+        if (!background && this.root) {
+            this.root.setAttribute('aria-busy', 'true');
+            for (const button of this.root.querySelectorAll('[data-page]')) button.disabled = true;
         }
-        this.loading = false;
-        return loaded;
+        try {
+            const page = await apiClient.get('/api/v1/backup-history', params, {signal});
+            if (signal.aborted) return;
+            if (!page.items.length && this.offset && this.offset >= page.total) {
+                this.offset = Math.max(0, Math.ceil(page.total / pageSize) - 1) * pageSize;
+                this.request = null;
+                return this.loadData();
+            }
+            this.backups = page.items;
+            this.total = page.total;
+            this.loadedOffset = offset;
+            this.loadError = false;
+            this.updateTable();
+            if (this.root) {
+                for (const row of this.root.querySelectorAll('.backup-detail-row:not([hidden])')) {
+                    if (row.querySelector('[data-pending="true"]')) {
+                        const item = this.backups.find(backup => this.rowKey(backup) === row.dataset.detailsKey);
+                        this.loadDetails(item, row, true);
+                    }
+                }
+            }
+            return true;
+        } catch {
+            if (signal.aborted) return;
+            this.loadError = true;
+            if (!background && this.loadedOffset !== offset) this.offset = this.loadedOffset || 0;
+            this.updateTable();
+            return false;
+        } finally {
+            if (this.request === request) {
+                this.request = null;
+                this.root?.removeAttribute('aria-busy');
+            }
+        }
     }
 
     async render() {
-        const t = window.t;
         await this.loadData();
-
-        // Subscribe to real-time updates (Phase 1)
-        this.subscribeToUpdates();
-
-        setTimeout(() => this.setupEventListeners(), 0);
-
         return `
             <div class="page-header d-print-none">
                 <div class="container-xl">
                     <div class="row g-2 align-items-center">
                         <div class="col">
-                            <h2 class="page-title">
-                                <svg xmlns="http://www.w3.org/2000/svg" class="icon me-2" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none">
-                                    <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
-                                    <ellipse cx="12" cy="6" rx="8" ry="3"></ellipse>
-                                    <path d="M4 6v6a8 3 0 0 0 16 0v-6" />
-                                    <path d="M4 12v6a8 3 0 0 0 16 0v-6" />
-                                </svg>
-                                ${t('backups.page_title')}
-                            </h2>
-                            <div class="text-secondary mt-1">${t('backups.page_subtitle')}</div>
+                            <h2 class="page-title">${tr('backups.page_title')}</h2>
+                            <div class="text-secondary mt-1">${tr('backups.page_subtitle')}</div>
                         </div>
-                        <div class="col-auto ms-auto d-print-none">
-                            <div class="btn-list">
-                                <button class="btn btn-primary d-none d-sm-inline-block" onclick="window.vnbui.refreshPage()">
-                                    <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none">
-                                        <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
-                                        <path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4" />
-                                        <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4" />
-                                    </svg>
-                                    ${t('common.refresh')}
-                                </button>
-                            </div>
+                        <div class="col-auto">
+                            <button class="btn btn-primary" type="button" id="backup-history-refresh">
+                                <i class="ti ti-refresh icon" aria-hidden="true"></i>${tr('common.refresh')}
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -87,130 +106,242 @@ export class BackupsPage {
 
             <div class="page-body">
                 <div class="container-xl">
-                    <!-- Filter Tabs -->
-                    <div class="card mb-3">
+                    <section id="managed-file-backups" hidden></section>
+                    <section class="card" id="backup-history" aria-label="${tr('backups.page_title')}">
                         <div class="card-body">
                             <div class="row g-2">
-                                <div class="col">
-                                    <div class="btn-group" role="group">
-                                        <input type="radio" class="btn-check" name="backup-filter" id="filter-all" autocomplete="off" ${this.filter === 'all' ? 'checked' : ''} onchange="window.vnbui.filterBackups('all')">
-                                        <label class="btn" for="filter-all">${t('backups.filter_all')} (${this.backups.length})</label>
-
-                                        <input type="radio" class="btn-check" name="backup-filter" id="filter-completed" autocomplete="off" ${this.filter === 'completed' ? 'checked' : ''} onchange="window.vnbui.filterBackups('completed')">
-                                        <label class="btn" for="filter-completed">${t('backups.filter_completed')} (${this.getFilteredCount('completed')})</label>
-
-                                        <input type="radio" class="btn-check" name="backup-filter" id="filter-running" autocomplete="off" ${this.filter === 'running' ? 'checked' : ''} onchange="window.vnbui.filterBackups('running')">
-                                        <label class="btn" for="filter-running">${t('backups.filter_running')} (${this.getFilteredCount('running')})</label>
-
-                                        <input type="radio" class="btn-check" name="backup-filter" id="filter-failed" autocomplete="off" ${this.filter === 'failed' ? 'checked' : ''} onchange="window.vnbui.filterBackups('failed')">
-                                        <label class="btn" for="filter-failed">${t('backups.filter_failed')} (${this.getFilteredCount('failed')})</label>
-
-                                        <input type="radio" class="btn-check" name="backup-filter" id="filter-uploading" autocomplete="off" ${this.filter === 'uploading' ? 'checked' : ''} onchange="window.vnbui.filterBackups('uploading')">
-                                        <label class="btn" for="filter-uploading">${t('backups.filter_uploading')} (${this.getFilteredCount('uploading')})</label>
-
-                                        <input type="radio" class="btn-check" name="backup-filter" id="filter-upload_failed" autocomplete="off" ${this.filter === 'upload_failed' ? 'checked' : ''} onchange="window.vnbui.filterBackups('upload_failed')">
-                                        <label class="btn" for="filter-upload_failed">${t('backups.filter_upload_failed')} (${this.getFilteredCount('upload_failed')})</label>
-                                    </div>
-                                </div>
-                                <div class="col-auto">
-                                    <div class="input-group search-control">
-                                        <input type="text" class="form-control" placeholder="${t('backups.search_placeholder')}" id="backup-search">
-                                        <span class="input-group-text">
-                                            <i class="ti ti-search icon" aria-hidden="true"></i>
-                                        </span>
-                                    </div>
-                                </div>
+                                <label class="col-12 col-sm-5 form-label mb-0">${tr('backups.search_label')}
+                                    <input type="search" class="form-control mt-1" maxlength="255"
+                                        placeholder="${tr('backups.search_placeholder')}" id="backup-search"
+                                        value="${escapeHtml(this.searchQuery)}">
+                                </label>
+                                <label class="col-6 col-sm form-label mb-0">${tr('backups.col_kind')}
+                                    <select class="form-select mt-1" id="backup-kind">
+                                        ${this.option('', 'backups.filter_all', this.kind)}
+                                        ${this.option('vm', 'backups.kind_vm', this.kind)}
+                                        ${this.option('file', 'backups.kind_file', this.kind)}
+                                    </select>
+                                </label>
+                                <label class="col-6 col-sm form-label mb-0">${tr('backups.col_status')}
+                                    <select class="form-select mt-1" id="backup-status">
+                                        ${this.option('', 'backups.filter_all', this.status)}
+                                        ${this.option('active', 'backups.filter_active', this.status)}
+                                        ${['completed', 'failed', 'uploading', 'upload_failed', 'cleanup_required',
+                                            'cancelled', 'deleted'].map(status =>
+                                                this.option(status, `enums.status.${status}`, this.status)).join('')}
+                                    </select>
+                                </label>
                             </div>
                         </div>
-                    </div>
-
-                    <!-- Backups Table -->
-                    <div class="card">
-                        <div class="card-header">
-                            <h3 class="card-title">${t('backups.all_backups')}</h3>
-                        </div>
-                        <div class="table-responsive">
-                            <table class="table table-vcenter card-table table-striped">
-                                <thead>
-                                    <tr>
-                                        <th>${t('backups.col_vm_name')}</th>
-                                        <th>${t('backups.col_status')}</th>
-                                        <th>${t('backups.col_type')}</th>
-                                        <th>${t('backups.col_size')}</th>
-                                        <th>${t('backups.col_progress')}</th>
-                                        <th>${t('backups.col_created')}</th>
-                                        <th>${t('backups.col_expires')}</th>
-                                        <th class="w-1">${t('common.actions')}</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="backups-table-body">
-                                    ${this.renderBackupRows()}
-                                </tbody>
+                        <div class="backups-table-region">
+                            <table class="table table-vcenter card-table backups-table" role="table"
+                                aria-label="${tr('backups.page_title')}">
+                                <colgroup>${columns.map(column => `<col class="backup-${column}">`).join('')}</colgroup>
+                                <thead role="rowgroup"><tr role="row">
+                                    ${columns.map(column => `<th scope="col" role="columnheader">${tr('backups.' + column)}</th>`).join('')}
+                                </tr></thead>
+                                <tbody role="rowgroup" id="backups-table-body">${this.renderBackupRows()}</tbody>
                             </table>
                         </div>
-                        ${this.backups.length === 0 ? this.renderEmptyState() : ''}
-                    </div>
-                    <section id="managed-file-backups" hidden></section>
+                        <div class="px-3 py-2 text-danger" data-history-error role="status" ${this.loadError ? '' : 'hidden'}>
+                            ${tr('backups.history_load_failed')}
+                        </div>
+                        <nav class="card-footer d-flex justify-content-between gap-2 flex-wrap align-items-center"
+                            aria-label="${tr('backups.history_paging')}">
+                            <span class="text-secondary" data-history-range role="status">${escapeHtml(this.rangeLabel())}</span>
+                            <div class="btn-list">
+                                <button class="btn btn-sm btn-outline-secondary" type="button" data-page="-1" ${this.offset ? '' : 'disabled'}>${tr('file_backups.previous')}</button>
+                                <button class="btn btn-sm btn-outline-secondary" type="button" data-page="1" ${this.offset + pageSize < this.total ? '' : 'disabled'}>${tr('file_backups.more')}</button>
+                            </div>
+                        </nav>
+                    </section>
                 </div>
             </div>
-
             ${this.renderRestoreModal()}
             ${this.renderDeleteModal()}
         `;
     }
 
-    setupEventListeners() {
-        this.files.mount(document.getElementById('managed-file-backups'));
-        const table = document.getElementById('backups-table-body');
-        table?.addEventListener('click', (event) => {
-            if (event.target.closest?.('button, a, input, select, .backup-error-preview')) return;
-            const row = event.target.closest?.('tr[data-backup-id]');
-            const details = row?.nextElementSibling;
-            if (details && !details.classList.contains('d-none')) {
-                return this.loadSchedulerDecision(row.dataset.backupId, details);
-            }
-        });
-        const searchInput = document.getElementById('backup-search');
-        if (searchInput) {
-            searchInput.value = this.searchQuery;
-            searchInput.addEventListener('input', (e) => {
-                clearTimeout(this._searchTimeout);
-                this._searchTimeout = setTimeout(() => {
-                    this.searchQuery = e.target.value;
-                    const tbody = document.getElementById('backups-table-body');
-                    if (tbody) tbody.innerHTML = this.renderBackupRows();
-                }, 300);
-            });
-        }
+    option(value, label, selected) {
+        return `<option value="${value}" ${value === selected ? 'selected' : ''}>${tr(label)}</option>`;
     }
 
-    async loadSchedulerDecision(id, details) {
-        const target = details.querySelector('[data-scheduler-decision]');
-        if (!target) return;
-        const recovery = details.querySelector('[data-recovery-publication]');
-        target.hidden = false;
-        target.textContent = window.t('backups.scheduler_decision_loading');
-        try {
-            if (!this.schedulerDecisionRequests.has(id)) {
-                this.schedulerDecisionRequests.set(id, apiClient.get(`/api/v1/backups/${encodeURIComponent(id)}`));
-            }
-            const backup = await this.schedulerDecisionRequests.get(id);
-            if (backup?.id !== id || !Object.hasOwn(backup, 'scheduler_decision')) {
-                throw new Error('Missing saved scheduler decision');
-            }
-            if (backup.scheduler_decision === null) {
-                target.hidden = true; // Manual and fixed-mode runs have no automatic decision.
+    afterRender() {
+        this.root = document.getElementById('backup-history');
+        const {signal} = this.lifecycle;
+        this.lastRows = this.renderBackupRows();
+        this.files.mount(document.getElementById('managed-file-backups'), () => this.loadData());
+        document.getElementById('backup-history-refresh').addEventListener('click', () => this.refresh(), {signal});
+        this.root.addEventListener('click', event => this.onHistoryClick(event), {signal});
+        this.root.addEventListener('change', event => {
+            if (event.target.id === 'backup-kind') this.kind = event.target.value;
+            else if (event.target.id === 'backup-status') this.status = event.target.value;
+            else return;
+            this.applyFilters();
+        }, {signal});
+        this.root.querySelector('#backup-search').addEventListener('input', () => {
+            clearTimeout(this.searchTimer);
+            this.searchTimer = setTimeout(() => this.applyFilters(), 300);
+        }, {signal});
+        this.subscribeToUpdates();
+    }
+
+    refresh() {
+        this.files.refresh();
+        return this.loadData();
+    }
+
+    applyFilters() {
+        clearTimeout(this.searchTimer);
+        this.searchQuery = this.root.querySelector('#backup-search').value.trim();
+        this.offset = 0;
+        this.loadedOffset = 0;
+        this.backups = [];
+        this.total = 0;
+        this.loadError = false;
+        this.expanded.clear();
+        this.loadData();
+    }
+
+    onHistoryClick(event) {
+        const button = event.target.closest('button');
+        if (!button || !this.root.contains(button)) return;
+        if (button.dataset.page) {
+            if (this.root.hasAttribute('aria-busy')) return;
+            this.offset += pageSize * Number(button.dataset.page);
+            this.expanded.clear();
+            this.loadData();
+            return;
+        }
+        const row = button.closest('[data-row-key]');
+        if (!row) return;
+        const backup = this.backups.find(item => this.rowKey(item) === row.dataset.rowKey);
+        if (!backup) return;
+        if (button.dataset.disclosure !== undefined) {
+            const details = row.nextElementSibling;
+            const open = details.hidden;
+            details.hidden = !open;
+            button.setAttribute('aria-expanded', String(open));
+            if (open) {
+                this.expanded.add(row.dataset.rowKey);
+                this.loadDetails(backup, details, true);
             } else {
-                target.innerHTML = this.renderSchedulerDecision(backup.scheduler_decision);
+                this.expanded.delete(row.dataset.rowKey);
             }
-            if (recovery) recovery.innerHTML = this.renderRecoveryPublication(backup.recovery_publication);
-            if (backup.recovery_publication) this.schedulerDecisionRequests.delete(id);
-        } catch {
-            this.schedulerDecisionRequests.delete(id);
-            target.textContent = window.t('backups.scheduler_decision_unavailable');
+            this.lastRows = this.renderBackupRows();
+            return;
+        }
+        switch (button.dataset.backupAction) {
+            case 'restore': return window.vnbui.restoreBackup(backup.id, backup.name);
+            case 'delete': return window.vnbui.deleteBackup(backup.id, backup.name);
+            case 'resume': return window.vnbui.resumeBackup(backup.id);
+            case 'close': return window.vnbui.closeUnreservedBackup(backup.id);
+            case 'error': return this.showBackupError(backup);
         }
     }
 
+    rowKey(backup) {
+        return `${backup.kind}-${encodeURIComponent(backup.id)}`;
+    }
+
+    rangeLabel() {
+        if (!this.total) return '';
+        return window.t('common.showing', {start: (this.loadedOffset || 0) + 1,
+            end: (this.loadedOffset || 0) + this.backups.length, total: this.total});
+    }
+
+    updateTable() {
+        if (!this.root) return;
+        const body = this.root.querySelector('#backups-table-body');
+        const markup = this.renderBackupRows();
+        if (this.lastRows !== markup) {
+            const active = document.activeElement;
+            const activeRow = active.closest('[data-row-key], [data-details-key]');
+            const activeKey = activeRow?.dataset.rowKey || activeRow?.dataset.detailsKey;
+            const activeAction = active.dataset.backupAction;
+            const current = new Map([...body.querySelectorAll('[data-row-key]')]
+                .map(row => [row.dataset.rowKey, [row, row.nextElementSibling]]));
+            const template = document.createElement('tbody');
+            template.innerHTML = markup;
+            let cursor = body.firstElementChild;
+            for (const row of [...template.children]) {
+                if (row.dataset.detailsKey) continue;
+                const key = row.dataset.rowKey;
+                const details = row.nextElementSibling;
+                const [previous, savedDetails] = current.get(key) || [];
+                const summary = previous?.outerHTML === row.outerHTML ? previous : row;
+                const detail = savedDetails || details;
+                if (summary !== cursor) body.insertBefore(summary, cursor);
+                cursor = summary.nextElementSibling;
+                if (detail) {
+                    detail.hidden = details.hidden;
+                    if (detail !== cursor) body.insertBefore(detail, cursor);
+                    cursor = detail.nextElementSibling;
+                    if (!detail.hidden) {
+                        const backup = this.backups.find(item => this.rowKey(item) === key);
+                        this.loadDetails(backup, detail, previous?.dataset.backupStatus !== row.dataset.backupStatus);
+                    }
+                }
+            }
+            while (cursor) {
+                const next = cursor.nextElementSibling;
+                cursor.remove();
+                cursor = next;
+            }
+            if (activeKey && document.activeElement !== active) {
+                const row = [...body.querySelectorAll('[data-row-key]')].find(row => row.dataset.rowKey === activeKey);
+                const action = [...(row?.querySelectorAll('[data-backup-action]') || [])]
+                    .find(button => button.dataset.backupAction === activeAction);
+                (active.isConnected ? active : action || row?.querySelector('[data-disclosure]'))?.focus({preventScroll: true});
+            }
+            this.lastRows = markup;
+            const visible = new Set(this.backups.map(item => this.rowKey(item)));
+            for (const key of this.expanded) if (!visible.has(key)) this.expanded.delete(key);
+        }
+        this.root.querySelector('[data-history-error]').hidden = !this.loadError;
+        const range = this.root.querySelector('[data-history-range]');
+        if (range.textContent !== this.rangeLabel()) range.textContent = this.rangeLabel();
+        this.root.querySelector('[data-page="-1"]').disabled = this.offset === 0;
+        this.root.querySelector('[data-page="1"]').disabled = this.offset + pageSize >= this.total;
+    }
+
+    async loadDetails(backup, details, refresh = false) {
+        const target = details.querySelector('[data-detail-body]');
+        if (target.dataset.loading || (target.dataset.loaded && !refresh)) return;
+        target.dataset.loading = 'true';
+        if (!target.dataset.loaded) target.textContent = window.t('backups.detail_loading');
+        try {
+            const id = encodeURIComponent(backup.id);
+            const options = {signal: this.lifecycle.signal};
+            const record = backup.kind === 'vm'
+                ? await apiClient.get(`/api/v1/backups/${id}`, {}, options)
+                : await apiClient.get(`/api/v1/file-backups/${id}`, {}, options);
+            if (!target.isConnected || this.lifecycle.signal.aborted) return;
+            if (record.id !== backup.id) throw new Error('Mismatched backup details');
+            const html = backup.kind === 'vm' ? this.renderVMDetails(record) : this.renderFileDetails(record);
+            if (target.innerHTML !== html) target.innerHTML = html;
+            target.dataset.loaded = 'true';
+            target.dataset.pending = String(['pending', 'retrying'].includes(record.recovery_publication?.state));
+        } catch {
+            if (!target.dataset.loaded && !this.lifecycle.signal.aborted) {
+                target.textContent = window.t('backups.detail_load_failed');
+            }
+        } finally {
+            delete target.dataset.loading;
+        }
+    }
+
+    async showBackupError(backup) {
+        try {
+            const record = await apiClient.get(`/api/v1/backups/${encodeURIComponent(backup.id)}`, {},
+                {signal: this.lifecycle.signal});
+            if (!this.lifecycle.signal.aborted) {
+                window.vnbui.showBackupError(backup.id, backup.name, stripAnsi(record.tags?.error || backup.error_preview));
+            }
+        } catch {
+            if (!this.lifecycle.signal.aborted) window.vnbui.showToast(window.t('backups.detail_load_failed'), 'error');
+        }
+    }
     renderRecoveryPublication(publication) {
         const state = publication?.state;
         if (!['pending', 'retrying', 'ready', 'unavailable'].includes(state)) return '';
@@ -251,153 +382,6 @@ export class BackupsPage {
         </div>`;
     }
 
-    renderBackupRows() {
-        const t = window.t;
-        if (this.backups.length === 0) {
-            return '';
-        }
-
-        const filteredBackups = this.getFilteredBackups();
-
-        if (filteredBackups.length === 0) {
-            return `<tr><td colspan="8" class="text-center text-secondary py-4">${t('common.no_results', { query: this.searchQuery })}</td></tr>`;
-        }
-
-        return filteredBackups.map(backup => `
-            <tr data-backup-id="${escapeHtml(backup.id)}" style="cursor:pointer" onclick="this.nextElementSibling?.classList.toggle('d-none')">
-                <td>
-                    <div class="d-flex align-items-center">
-                        <span class="avatar avatar-sm me-2 bg-secondary-lt">
-                            ${escapeHtml((backup.vm_name || 'VM').substring(0, 2).toUpperCase())}
-                        </span>
-                        <div>
-                            <div class="font-weight-medium">${escapeHtml(backup.vm_name || 'Unknown')}</div>
-                        </div>
-                    </div>
-                </td>
-                <td>
-                    <span class="badge backup-status bg-${getStatusColor(backup.status, 'backup')}">
-                        ${backup.unverified_legacy_s3 ? 'Unverified legacy S3' : escapeHtml(enumLabel(backup.status || 'unknown'))}
-                    </span>
-                    <div class="backup-dispatch">${renderOperatorDispatch(backup.operator_dispatch)}</div>
-                    ${renderBackupSafety(backup.safety_diagnostic)}
-                    ${backup.capacity_state === 'reserved' && backup.tags?.native_hold ? `
-                        <div class="text-warning small mt-1">${t('backups.native_hold_reported')}</div>
-                    ` : ''}
-                    ${backup.capacity_state === 'reserved' && ['admin', 'operator'].includes(window.vnbui?.currentUserRole) ? `
-                        <button class="btn btn-sm btn-warning mt-1"
-                                onclick="event.stopPropagation(); window.vnbui.resumeBackup('${escapeHtml(backup.id)}')">
-                            <i class="ti ti-refresh me-1"></i>${t('backups.resume_attempt')}
-                        </button>
-                        ${backup.tags?.upload_error ? `<div class="text-warning small mt-1">${escapeHtml(backup.tags.upload_error.substring(0, 80))}</div>` : ''}
-                    ` : ''}
-                    ${backup.status === 'pending' && backup.capacity_state === 'unreserved' && ['admin', 'operator'].includes(window.vnbui?.currentUserRole) ? `
-                        <button class="btn btn-sm btn-warning mt-1"
-                                onclick="event.stopPropagation(); window.vnbui.closeUnreservedBackup('${escapeHtml(backup.id)}')">
-                            ${t('backups.close_unreserved')}
-                        </button>
-                    ` : ''}
-                    ${(backup.status === 'failed' || backup.status === 'upload_failed') && backup.tags?.error ? `
-                        <div class="text-danger small mt-1 backup-error-preview"
-                             style="cursor: pointer; max-width: 300px;"
-                             title="${t('backups.error_details')}"
-                             onclick="window.vnbui.showBackupError('${escapeHtml(backup.id)}', '${escapeHtml(backup.vm_name)}', this.dataset.error)"
-                             data-error="${escapeHtml(stripAnsi(backup.tags.error))}">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-sm me-1" width="16" height="16" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none">
-                                <path stroke="none" d="M0 0h24v24H0z" fill="none"/><circle cx="12" cy="12" r="9" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" />
-                            </svg>
-                            ${escapeHtml(stripAnsi(backup.tags.error).substring(0, 80))}${backup.tags.error.length > 80 ? '...' : ''}
-                        </div>
-                    ` : ''}
-                </td>
-                <td>
-                    <span class="text-secondary">${escapeHtml(enumLabel(backup.backup_type || 'full', 'backup_type'))}</span>
-                </td>
-                <td>${formatSize(backup.size_bytes)}</td>
-                <td>
-                    ${activeStatuses.includes(backup.status) ? `
-                        <div class="d-flex align-items-center">
-                            <div class="flex-grow-1 me-2">
-                                <div class="progress progress-sm">
-                                    <div class="progress-bar bg-info" style="width: ${backup.progress || 0}%" role="progressbar"></div>
-                                </div>
-                            </div>
-                            <span class="text-nowrap backup-progress-text">${backup.progress || 0}%${this.formatETA(backup.tags?.estimated_completion)}</span>
-                        </div>
-                        <div class="small text-secondary backup-transfer-text" dir="ltr">${this.transferText(backup.storage_progress)}</div>
-                    ` : `<span class="text-secondary">—</span>`}
-                </td>
-                <td>
-                    <div>${formatDate(backup.created_at)}</div>
-                    <div class="text-secondary small">${formatRelativeTime(backup.created_at)}</div>
-                </td>
-                <td>
-                    ${backup.retention_days ? `
-                        <div class="text-secondary small">${this.formatExpiryDate(backup.created_at, backup.retention_days)}</div>
-                    ` : `<span class="text-secondary">—</span>`}
-                </td>
-                <td>
-                    <div class="btn-list flex-nowrap">
-                        ${backup.status === 'completed' && !backup.unverified_legacy_s3 ? `
-                            <button class="btn btn-sm btn-success" onclick="window.vnbui.restoreBackup('${escapeHtml(backup.id)}', '${escapeHtml(backup.vm_name)}')" title="${t('backups.restore_tooltip')}" data-bs-toggle="tooltip">
-                                <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none">
-                                    <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
-                                    <path d="M9 13l-4 -4l4 -4m-4 4h11a4 4 0 0 1 0 8h-1" />
-                                </svg>
-                            </button>
-                            <button class="btn btn-sm btn-ghost-secondary" onclick="window.vnbui.downloadBackup('${escapeHtml(backup.id)}')" title="${t('backups.download_tooltip')}" data-bs-toggle="tooltip">
-                                <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none">
-                                    <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
-                                    <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2" />
-                                    <polyline points="7 11 12 16 17 11" />
-                                    <line x1="12" y1="4" x2="12" y2="16" />
-                                </svg>
-                            </button>
-                        ` : ''}
-                        ${backup.status === 'running' ? `
-                            <button class="btn btn-sm btn-ghost-warning" onclick="window.vnbui.cancelBackup('${escapeHtml(backup.id)}')" title="${t('backups.cancel_tooltip')}" data-bs-toggle="tooltip">
-                                <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none">
-                                    <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
-                                    <rect x="6" y="6" width="12" height="12" rx="2" />
-                                </svg>
-                            </button>
-                        ` : ''}
-                        <button class="btn btn-sm btn-ghost-danger" onclick="window.vnbui.deleteBackup('${escapeHtml(backup.id)}', '${escapeHtml(backup.vm_name)}')" title="${t('backups.delete_tooltip')}" data-bs-toggle="tooltip">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="icon" width="24" height="24" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none">
-                                <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
-                                <line x1="4" y1="7" x2="20" y2="7" />
-                                <line x1="10" y1="11" x2="10" y2="17" />
-                                <line x1="14" y1="11" x2="14" y2="17" />
-                                <path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12" />
-                                <path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3" />
-                            </svg>
-                        </button>
-                    </div>
-                </td>
-            </tr>
-            <tr class="d-none bg-light">
-                <td colspan="8" class="py-2 px-3">
-                    <div class="d-flex gap-3 align-items-center">
-                        ${this.phaseIndicator('backup', backup)}
-                        ${this.phaseIndicator('encrypt', backup)}
-                        ${this.phaseIndicator('upload', backup)}
-                    </div>
-                    <div class="small text-secondary mt-1">
-                        ${t('common.status')}: ${escapeHtml(enumLabel(backup.status))} |
-                        ${t('backups.col_size')}: ${formatSize(backup.size_bytes)} |
-                        ${escapeHtml(backup.storage_path || '')}
-                        ${backup.tags?.upload_error ? ` | ${escapeHtml(backup.tags.upload_error.substring(0, 120))}` : ''}
-                        ${backup.storage_progress?.phase || backup.tags?.current_operation ? ` | ${escapeHtml(backup.storage_progress?.phase || backup.tags.current_operation)}` : ''}
-                    </div>
-                    <div class="backup-dispatch-details">${renderOperatorDispatch(backup.operator_dispatch)}</div>
-                    ${renderBackupSafety(backup.safety_diagnostic, true)}
-                    <div data-scheduler-decision hidden aria-live="polite"></div>
-                    <div data-recovery-publication aria-live="polite"></div>
-                </td>
-            </tr>
-        `).join('');
-    }
-
     phaseIndicator(phase, backup) {
         const t = window.t;
         const s = backup.status;
@@ -423,24 +407,6 @@ export class BackupsPage {
             else { icon = '—'; color = 'secondary'; }
         }
         return `<span class="badge bg-${color} me-1">${icon}</span><span class="small">${labels[phase]}</span>`;
-    }
-
-    renderEmptyState() {
-        const t = window.t;
-        const hasFilters = this.searchQuery || this.filter !== 'all';
-        return `
-            <div class="empty">
-                <div class="empty-img">
-                    <div class="empty-icon">${assetResolver.inlineSvg('empty-state', { class: 'icon icon-lg text-secondary', width: 120, height: 120 })}</div>
-                </div>
-                <p class="empty-title">${t('backups.empty_title')}</p>
-                <p class="empty-subtitle text-secondary">
-                    ${hasFilters
-                        ? t('backups.empty_filtered', { filter: this.filter })
-                        : t('backups.empty_all')}
-                </p>
-            </div>
-        `;
     }
 
     renderRestoreModal() {
@@ -556,25 +522,6 @@ export class BackupsPage {
         `;
     }
 
-    getFilteredBackups() {
-        let filtered = this.filter === 'all'
-            ? this.backups
-            : this.backups.filter(b => this.filter === 'running' ? activeStatuses.includes(b.status) : b.status === this.filter);
-
-        if (this.searchQuery) {
-            const q = this.searchQuery.toLowerCase();
-            filtered = filtered.filter(b =>
-                (b.vm_name || '').toLowerCase().includes(q)
-            );
-        }
-
-        return filtered;
-    }
-
-    getFilteredCount(status) {
-        return this.backups.filter(b => status === 'running' ? activeStatuses.includes(b.status) : b.status === status).length;
-    }
-
     formatExpiryDate(createdAt, retentionDays) {
         const t = window.t;
         if (!createdAt || !retentionDays) return t('common.never');
@@ -595,7 +542,7 @@ export class BackupsPage {
             const eta = new Date(isoString);
             const now = new Date();
             const diffMs = eta - now;
-            if (diffMs < 0) return '';
+            if (!Number.isFinite(diffMs) || diffMs < 0) return '';
 
             const diffMins = Math.floor(diffMs / 60000);
             const diffHours = Math.floor(diffMs / 3600000);
@@ -610,160 +557,6 @@ export class BackupsPage {
         }
     }
 
-    /**
-     * Subscribe to real-time backup updates (Phase 1)
-     */
-    subscribeToUpdates() {
-        // Clean up old subscription
-        if (this.updateSubscription) {
-            this.updateSubscription();
-        }
-        if (this.pollingInterval) {
-            clearInterval(this.pollingInterval);
-        }
-
-        if (this.resyncSubscription) this.resyncSubscription();
-        const updateGeneration = this.updateGeneration = (this.updateGeneration || 0) + 1;
-        this.resyncSubscription = updateService.subscribeResync(async () => {
-            if (await this.loadData() === false) throw new Error('Backup resynchronization failed');
-            if (this.updateGeneration !== updateGeneration) return;
-            if (!document.querySelector('.modal.show')) await window.vnbui.refreshPage();
-        });
-
-        // Subscribe to all backup events
-        this.updateSubscription = updateService.subscribe('*', (data) => {
-            console.log('Backup update received:', data);
-
-            // Handle different backup events
-            if (data.type === 'backup_started') {
-                this.handleBackupStarted(data.payload);
-            } else if (data.type === 'backup_progress') {
-                this.handleBackupProgress(data.payload);
-            } else if (data.type === 'backup_completed') {
-                this.handleBackupCompleted(data.payload);
-            } else if (data.type === 'backup_failed') {
-                this.handleBackupFailed(data.payload);
-            }
-        });
-
-        // Set up polling fallback (every 30s) for progress updates
-        this.pollingInterval = setInterval(async () => {
-            // Reconcile snapshots even with a connected socket: an event can
-            // be missed during reconnect or another backend worker's delivery.
-            await this.refreshProgress();
-        }, 30000);
-    }
-
-    /**
-     * Refresh progress data via API (polling fallback)
-     */
-    async refreshProgress() {
-        try {
-            const responses = await Promise.all(activeStatuses.map(status =>
-                loadSnapshot(`/api/v1/backups?status=${status}`)));
-            const backups = responses.flat();
-
-            const currentIds = new Set(backups.map(b => b.id));
-
-            // Reconcile starts and finishes whose socket notification was lost.
-            const knownActiveIds = new Set([
-                ...(this._knownRunningIds || []),
-                ...this.backups.filter(b => activeStatuses.includes(b.status)).map(b => b.id)
-            ]);
-            const finished = [...knownActiveIds].some(id => !currentIds.has(id));
-            const started = backups.some(backup => !knownActiveIds.has(backup.id));
-            if (finished || started) {
-                if (await this.loadData() === false) return;
-                this._knownRunningIds = currentIds;
-                if (!document.querySelector('.modal.show')) {
-                    window.vnbui.refreshPage();
-                }
-                return;
-            }
-            this._knownRunningIds = currentIds;
-
-            backups.forEach(backup => {
-                this.handleBackupProgress({
-                    backup_id: backup.id,
-                    status: backup.status,
-                    ...(Object.hasOwn(backup, 'operator_dispatch') ? {operator_dispatch: backup.operator_dispatch} : {}),
-                    progress: backup.progress,
-                    bytes_transferred: backup.storage_progress?.bytes_transferred,
-                    total_bytes: backup.storage_progress?.total_bytes,
-                    phase: backup.storage_progress?.phase,
-                    estimated_completion: backup.tags?.estimated_completion
-                });
-            });
-        } catch (e) {
-            console.debug('Failed to refresh progress:', e);
-        }
-    }
-
-    /**
-     * Handle backup started event
-     */
-    handleBackupStarted(data) {
-        // Reload data to show new backup - check for modal first
-        this.loadData().then(() => {
-            if (!document.querySelector('.modal.show')) {
-                window.vnbui.refreshPage();
-            }
-        });
-    }
-
-    /**
-     * Handle backup progress event - update DOM directly without full reload
-     */
-    handleBackupProgress(data) {
-        const { backup_id, progress, estimated_completion, status } = data;
-        if (Object.hasOwn(data, 'operator_dispatch')) {
-            const current = this.backups.find(item => item.id === backup_id);
-            if (current) current.operator_dispatch = data.operator_dispatch;
-            const row = document.querySelector(`tr[data-backup-id="${backup_id}"]`);
-            const notice = row?.querySelector('.backup-dispatch');
-            if (notice) notice.innerHTML = renderOperatorDispatch(data.operator_dispatch);
-            const details = row?.nextElementSibling?.querySelector('.backup-dispatch-details');
-            if (details) details.innerHTML = renderOperatorDispatch(data.operator_dispatch);
-        }
-        if (!Number.isInteger(progress) || progress < 0 || progress > 100) return;
-        const backup = this.backups.find(item => item.id === backup_id);
-        if (backup) {
-            if (!activeStatuses.includes(backup.status)) return;
-            backup.progress = progress;
-            if (activeStatuses.includes(status)) backup.status = status;
-            if (Number.isSafeInteger(data.bytes_transferred) && Number.isSafeInteger(data.total_bytes)
-                && data.bytes_transferred >= 0 && data.bytes_transferred <= data.total_bytes) {
-                backup.storage_progress = {...backup.storage_progress,
-                    bytes_transferred: data.bytes_transferred, total_bytes: data.total_bytes};
-                if (['pending', 'preparing', 'uploading', 'finalizing'].includes(data.phase)) {
-                    backup.storage_progress.phase = data.phase;
-                }
-            }
-        }
-
-        // Find and update the row
-        const row = document.querySelector(`tr[data-backup-id="${backup_id}"]`);
-        if (row) {
-            const progressBar = row.querySelector('.progress-bar');
-            const progressText = row.querySelector('.backup-progress-text');
-
-            if (progressBar) {
-                progressBar.style.width = `${progress}%`;
-                progressBar.setAttribute('aria-valuenow', String(progress));
-            }
-            if (progressText) {
-                progressText.textContent = `${progress}%${this.formatETA(estimated_completion)}`;
-            }
-            const badge = row.querySelector('.backup-status');
-            if (badge && activeStatuses.includes(status)) {
-                badge.className = `badge backup-status bg-${getStatusColor(status, 'backup')}`;
-                badge.textContent = enumLabel(status);
-            }
-            const transfer = row.querySelector('.backup-transfer-text');
-            if (transfer && data.total_bytes !== undefined) transfer.textContent = this.transferText(data);
-        }
-    }
-
     transferText(data) {
         if (!Number.isSafeInteger(data?.bytes_transferred) || !Number.isSafeInteger(data?.total_bytes)
             || data.bytes_transferred < 0 || data.total_bytes <= 0 || data.bytes_transferred > data.total_bytes) return '';
@@ -773,53 +566,213 @@ export class BackupsPage {
         return `${joined(data.bytes_transferred)} / ${joined(data.total_bytes)}`;
     }
 
-    /**
-     * Handle backup completed event
-     */
-    handleBackupCompleted(data) {
-        // Show success notification
-        window.vnbui.showToast('success', `Backup ${data.backup_id.substring(0, 8)} completed`);
-
-        // Reload to show completed status - check for modal first
-        this.loadData().then(() => {
-            if (!document.querySelector('.modal.show')) {
-                window.vnbui.refreshPage();
-            }
-        });
+    renderBackupRows() {
+        if (!this.backups.length) {
+            return `<tr role="row"><td role="cell" colspan="${columns.length}" class="text-center text-secondary py-4">
+                ${this.loadError ? '' : tr(this.kind || this.status || this.searchQuery ? 'common.no_results' : 'backups.empty_title')}
+            </td></tr>`;
+        }
+        return this.backups.map(backup => this.renderBackupRow(backup)).join('');
     }
 
-    /**
-     * Handle backup failed event
-     */
-    handleBackupFailed(data) {
-        // Show error notification with details
-        const id = data.backup_id ? data.backup_id.substring(0, 8) : '?';
-        const reason = data.error ? `: ${data.error}` : '';
-        window.vnbui.showToast(`Backup ${id} failed${reason}`, 'error');
-
-        // Reload to show failed status - check for modal first
-        this.loadData().then(() => {
-            if (!document.querySelector('.modal.show')) {
-                window.vnbui.refreshPage();
-            }
-        });
+    renderBackupRow(backup) {
+        const key = this.rowKey(backup);
+        const kind = backup.kind === 'vm' ? 'vm' : 'file';
+        const open = this.expanded.has(key);
+        const target = `<div class="d-flex gap-2 align-items-center">
+            <span class="avatar avatar-sm bg-secondary-lt" aria-hidden="true">
+                <i class="ti ti-${kind === 'vm' ? 'device-desktop' : 'folder'}"></i>
+            </span>
+            <div class="backup-target-name">
+                <bdi class="fw-medium">${escapeHtml(backup.name)}</bdi>
+                ${kind === 'file' ? `<div class="small text-secondary"><bdi>${escapeHtml(backup.host_name)}</bdi></div>` : ''}
+            </div>
+        </div>`;
+        const kindBadge = `<span class="badge bg-${kind === 'vm' ? 'blue' : 'purple'}-lt">${tr('backups.kind_' + kind)}</span>
+            ${kind === 'vm' ? `<div class="small text-secondary">${escapeHtml(enumLabel(backup.backup_type, 'backup_type'))}</div>` : ''}`;
+        const status = backup.unverified_legacy_s3 ? tr('backups.unverified_legacy_s3') :
+            escapeHtml(enumLabel(backup.status));
+        const statusCell = `<span class="badge backup-status bg-${getStatusColor(backup.status, 'backup')}-lt">${status}</span>
+            ${kind === 'vm' ? `<div class="backup-dispatch">${renderOperatorDispatch(backup.operator_dispatch)}</div>
+                ${renderBackupSafety(backup.safety_diagnostic)}
+                ${backup.native_hold && backup.capacity_state === 'reserved' ?
+                    `<div class="small text-warning">${tr('backups.native_hold_reported')}</div>` : ''}` : ''}
+            ${backup.upload_error_preview ? `<div class="small text-warning">${escapeHtml(stripAnsi(backup.upload_error_preview))}</div>` : ''}
+            ${backup.error_preview ? `<div class="small text-danger">
+                ${kind === 'vm' ? `<button type="button" class="btn btn-link btn-sm text-danger p-0 text-start"
+                    data-backup-action="error" title="${tr('backups.error_details')}">${escapeHtml(stripAnsi(backup.error_preview))}</button>`
+                    : escapeHtml(backup.error_preview)}</div>` : ''}`;
+        const created = backup.created_at ?
+            `<div>${escapeHtml(formatDate(backup.created_at))}</div>
+                <div class="text-secondary small">${escapeHtml(formatRelativeTime(backup.created_at))}</div>` : dash;
+        const buttons = `<div class="backups-actions">
+            <button class="btn btn-sm btn-ghost-secondary btn-icon" type="button" data-disclosure
+                aria-label="${tr('backups.details_for', {name: backup.name})}" title="${tr('common.details')}"
+                aria-expanded="${open}" aria-controls="backup-detail-${key}">
+                <i class="ti ti-chevron-down icon" aria-hidden="true"></i>
+            </button>
+            ${kind === 'vm' ? this.renderVMActions(backup) : ''}
+        </div>`;
+        const cells = [
+            target, kindBadge, statusCell, backup.size_bytes == null ? dash : renderSize(backup.size_bytes),
+            kind === 'vm' ? this.renderVMProgress(backup) : this.renderFileProgress(backup),
+            created, backup.retention_days ? this.formatExpiryDate(backup.created_at, backup.retention_days) : dash,
+            buttons,
+        ];
+        return `
+            <tr role="row" class="backup-summary-row" data-row-key="${key}" data-backup-status="${escapeHtml(backup.status)}">
+                ${cells.map((content, index) => `<td role="cell" class="backup-cell-${index + 1}">
+                    <span class="backup-cell-label" aria-hidden="true">${tr('backups.' + columns[index])}</span>
+                    <div class="backup-cell-value">${content}</div>
+                </td>`).join('')}
+            </tr>
+            <tr role="row" class="backup-detail-row" data-details-key="${key}" id="backup-detail-${key}" ${open ? '' : 'hidden'}>
+                <td role="cell" colspan="${columns.length}">
+                    <div data-detail-body aria-live="polite" class="backup-detail-body py-2"></div>
+                </td>
+            </tr>`;
     }
 
-    /**
-     * Cleanup when leaving page
-     */
+    renderVMActions(backup) {
+        if (!['admin', 'operator'].includes(window.vnbui?.currentUserRole)) return '';
+        return `
+            ${backup.status === 'completed' && !backup.unverified_legacy_s3 ?
+                this.actionButton('restore', 'arrow-back-up', 'backups.restore_tooltip', 'success') : ''}
+            ${backup.capacity_state === 'reserved' ?
+                this.actionButton('resume', 'refresh', 'backups.resume_attempt', 'warning') : ''}
+            ${backup.status === 'pending' && backup.capacity_state === 'unreserved' ?
+                this.actionButton('close', 'square-x', 'backups.close_unreserved', 'warning') : ''}
+            ${this.actionButton('delete', 'trash', 'backups.delete_tooltip', 'danger')}
+        `;
+    }
+
+    actionButton(action, icon, label, color) {
+        return `<button class="btn btn-sm btn-ghost-${color} btn-icon" type="button" data-backup-action="${action}"
+            aria-label="${tr(label)}" title="${tr(label)}"><i class="ti ti-${icon} icon" aria-hidden="true"></i></button>`;
+    }
+
+    renderVMProgress(backup) {
+        if (!activeStatuses.includes(backup.status)) return dash;
+        const progress = Number.isInteger(backup.progress) && backup.progress >= 0 && backup.progress <= 100 ? backup.progress : 0;
+        return `<div class="progress progress-sm">
+            <div class="progress-bar bg-info" style="width: ${progress}%" role="progressbar"
+                aria-label="${tr('backups.col_progress')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"></div>
+            </div><div class="small text-secondary backup-progress-text">${progress}%${this.formatETA(backup.estimated_completion)}</div>
+            <div class="small text-secondary backup-transfer-text" dir="ltr">${this.transferText(backup.storage_progress)}</div>`;
+    }
+
+    renderFileProgress(backup) {
+        return backup.files == null ? dash : `
+            <div class="small">${escapeHtml(backup.files)} ${tr('file_backups.files')}</div>
+            ${backup.source_bytes == null ? '' : `<div class="text-secondary small">${renderSize(backup.source_bytes)}</div>`}`;
+    }
+
+    renderVMDetails(backup) {
+        let decision = '';
+        if (backup.scheduler_decision !== null) {
+            try { decision = this.renderSchedulerDecision(backup.scheduler_decision); }
+            catch { decision = tr('backups.scheduler_decision_unavailable'); }
+        }
+        const phase = backup.storage_progress?.phase || backup.tags?.current_operation;
+        return `<div class="d-flex flex-wrap gap-3 align-items-center">
+            ${['backup', 'encrypt', 'upload'].map(phase => `<div>${this.phaseIndicator(phase, backup)}</div>`).join('')}
+        </div>
+        ${backup.storage_path ? `<div class="small text-secondary mt-1"><bdi dir="ltr">${escapeHtml(backup.storage_path)}</bdi></div>` : ''}
+        ${phase ? `<div class="small text-secondary">${escapeHtml(phase)}</div>` : ''}
+        ${backup.tags?.upload_error ? `<div class="small text-warning">${escapeHtml(backup.tags.upload_error.substring(0, 120))}</div>` : ''}
+        <div class="backup-dispatch-details">${renderOperatorDispatch(backup.operator_dispatch)}</div>
+        ${renderBackupSafety(backup.safety_diagnostic, true)}
+        ${decision}
+        ${this.renderRecoveryPublication(backup.recovery_publication)}`;
+    }
+
+    renderFileDetails(backup) {
+        const archive = backup.s3_path ? `
+            <h4 class="mb-1">${tr('file_backups.archive')}</h4>
+            <dl class="backup-archive mb-0">
+                <dt>${tr('backups.archive_path')}</dt><dd><bdi dir="ltr">${escapeHtml(backup.s3_path)}</bdi></dd>
+                ${backup.s3_version_id ? `<dt>${tr('file_backups.object_version')}</dt><dd><bdi>${escapeHtml(backup.s3_version_id)}</bdi></dd>` : ''}
+                <dt>${tr('file_backups.recipient')}</dt><dd><code>${escapeHtml(backup.recipient_sha256)}</code></dd>
+                <dt>${tr('backups.archive_destination')}</dt><dd>${escapeHtml(backup.storage?.endpoint)} · <bdi>${escapeHtml(backup.storage?.region)}</bdi></dd>
+                <dt>SHA-256</dt><dd><code>${escapeHtml(backup.archive_sha256)}</code></dd>
+                <dt>${tr('backups.col_size')}</dt><dd>${escapeHtml(backup.archive_format)} · ${renderSize(backup.archive_size_bytes)}</dd>
+            </dl>` : '';
+        return `
+            ${backup.started_at ? `<div class="small mb-2">${tr('file_backups.started')} · ${escapeHtml(formatDate(backup.started_at))}</div>` : ''}
+            ${backup.error ? `<p class="text-danger mb-2">${escapeHtml(backup.error)}</p>` : ''}
+            ${archive || (!backup.error ? tr('backups.archive_pending') : '')}`;
+    }
+
+    subscribeToUpdates() {
+        this.resyncSubscription = updateService.subscribeResync(async () => {
+            if (await this.loadData() === false) throw new Error('Backup history resynchronization failed');
+        });
+        this.updateSubscription = updateService.subscribe('*', ({type, payload}) => {
+            if (type === 'backup_progress') this.handleBackupProgress(payload);
+            if ((type === 'backup_completed' || type === 'backup_failed') && payload?.backup_id) {
+                window.vnbui.showToast(window.t(type === 'backup_completed' ? 'backups.event_completed' : 'backups.event_failed',
+                    {id: payload.backup_id.substring(0, 8)}), type === 'backup_completed' ? 'success' : 'error');
+            }
+            if (type === 'backup_started' || type === 'backup_completed' || type === 'backup_failed') {
+                this.loadData({background: true});
+            }
+        });
+        this.pollingInterval = setInterval(() => this.loadData({background: true}), 15000);
+    }
+
+    handleBackupProgress(data) {
+        const backup = this.backups.find(item => item.kind === 'vm' && item.id === data.backup_id);
+        if (!backup || !activeStatuses.includes(backup.status)) return;
+        if (Object.hasOwn(data, 'operator_dispatch')) backup.operator_dispatch = data.operator_dispatch;
+        if (Number.isInteger(data.progress) && data.progress >= 0 && data.progress <= 100) {
+            backup.progress = data.progress;
+            if (activeStatuses.includes(data.status)) backup.status = data.status;
+            if (data.estimated_completion) backup.estimated_completion = data.estimated_completion;
+            if (Number.isSafeInteger(data.bytes_transferred) && Number.isSafeInteger(data.total_bytes)
+                && data.bytes_transferred >= 0 && data.bytes_transferred <= data.total_bytes) {
+                backup.storage_progress = {...backup.storage_progress,
+                    bytes_transferred: data.bytes_transferred, total_bytes: data.total_bytes};
+                if (['pending', 'preparing', 'uploading', 'finalizing'].includes(data.phase)) {
+                    backup.storage_progress.phase = data.phase;
+                }
+            }
+        }
+        if (this.status && this.status !== 'active' && backup.status !== this.status) {
+            this.loadData({background: true});
+        } else {
+            this.updateProgressRow(backup);
+        }
+    }
+
+    updateProgressRow(backup) {
+        if (!this.root) return;
+        const row = [...this.root.querySelectorAll('[data-row-key]')].find(
+            row => row.dataset.rowKey === this.rowKey(backup)
+        );
+        if (!row) return;
+        const progress = row.querySelector('.progress-bar');
+        if (progress) {
+            progress.style.width = `${backup.progress}%`;
+            progress.setAttribute('aria-valuenow', String(backup.progress));
+        }
+        const progressText = row.querySelector('.backup-progress-text');
+        if (progressText) progressText.textContent = `${backup.progress}%${this.formatETA(backup.estimated_completion)}`;
+        const transfer = row.querySelector('.backup-transfer-text');
+        if (transfer) transfer.textContent = this.transferText(backup.storage_progress);
+        const badge = row.querySelector('.backup-status');
+        badge.className = `badge backup-status bg-${getStatusColor(backup.status, 'backup')}-lt`;
+        badge.textContent = enumLabel(backup.status);
+        const dispatch = row.querySelector('.backup-dispatch');
+        if (dispatch) dispatch.innerHTML = renderOperatorDispatch(backup.operator_dispatch);
+    }
+
     destroy() {
+        this.lifecycle.abort();
+        this.request?.abort();
+        clearTimeout(this.searchTimer);
+        clearInterval(this.pollingInterval);
         this.files.destroy();
-        this.updateGeneration = (this.updateGeneration || 0) + 1;
         this.resyncSubscription?.();
-        this.resyncSubscription = null;
-        if (this.updateSubscription) {
-            this.updateSubscription();
-            this.updateSubscription = null;
-        }
-        if (this.pollingInterval) {
-            clearInterval(this.pollingInterval);
-            this.pollingInterval = null;
-        }
+        this.updateSubscription?.();
     }
 }

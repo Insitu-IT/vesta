@@ -223,7 +223,7 @@ def test_download_requires_admin_and_is_no_store(db_session, role, expected):
             assert response.headers["cache-control"] == "no-store"
             assert response.headers["content-disposition"].startswith("attachment;")
             assert SECRET not in response.text
-            assert response.json()["schema"] == "vnbui-support-diagnostics/1"
+            assert response.json()["schema"] == "vesta-support-diagnostics/1"
         assert client.get(
             "/api/v1/health/diagnostics?backup_id=not-a-uuid"
         ).status_code in (403, 422)

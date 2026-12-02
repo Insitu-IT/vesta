@@ -172,6 +172,7 @@ from routers import (  # noqa: E402
     auth_router,
     agents_router,
     backups_router,
+    backup_history_router,
     schedules_router,
     file_backups_router,
     groups_router,
@@ -184,7 +185,6 @@ from routers import (  # noqa: E402
     api_keys_router,
     public_router,
     licensing_router,
-    stats_router,
     bulk_router,
     queue_router,
     notifications_router,
@@ -213,6 +213,7 @@ app.include_router(agents_router)
 # Literal /backups/queue must precede /backups/{backup_id} in dispatch order.
 app.include_router(queue_router)
 app.include_router(backups_router)
+app.include_router(backup_history_router)
 app.include_router(schedules_router)
 app.include_router(file_backups_router)
 app.include_router(groups_router)
@@ -223,7 +224,6 @@ app.include_router(restores_router)
 app.include_router(config_router)
 app.include_router(activity_router)
 app.include_router(api_keys_router)
-app.include_router(stats_router)
 app.include_router(bulk_router)
 app.include_router(notifications_router)
 app.include_router(search_router)

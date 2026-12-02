@@ -3,9 +3,9 @@
 %global _build_id_links none
 
 Name:           vesta-agent
-Version:        6.3.0
+Version:        6.4.0
 Release:        1%{?dist}
-Summary:        Vesta KVM Backup Agent (prebuilt binary)
+Summary:        Vesta Backup Agent for Linux files and native libvirt VMs
 
 License:        LicenseRef-Vesta-MMIT-1.1
 URL:            https://github.com/Insitu-IT/vesta
@@ -15,13 +15,9 @@ BuildArch:      x86_64
 Provides:       vnbui-agent = %{version}-%{release}
 Obsoletes:      vnbui-agent <= %{version}-%{release}
 Conflicts:      vnbui-agent > %{version}-%{release}
-Conflicts:      vesta-agent-files
-Requires:       libvirt-daemon >= 11.10.0
-Requires:       libvirt-daemon-driver-qemu >= 11.10.0
-Requires:       python3-libvirt >= 11.10.0
-Requires:       qemu-img >= 10.1.0
+Obsoletes:      vesta-agent-files <= %{version}-%{release}
+Conflicts:      vesta-agent-files > %{version}-%{release}
 Requires:       acl
-Requires:       polkit
 Requires:       systemd
 Requires:       python3
 Requires:       util-linux
@@ -33,9 +29,9 @@ Requires(postun): systemd
 Requires(posttrans): systemd
 
 %description
-The Vesta Agent connects KVM/libvirt hosts to Vesta Backup for native libvirt
-push backup and restore operations. Includes the offline raw-disk restore
-command and optional native staging and recovery tools.
+The Vesta Agent protects locally declared Linux file sets and supports native
+VM backup and restore on hosts with a compatible libvirt/QEMU stack. Includes
+the offline restore command and optional native staging tools.
 
 %prep
 %setup -q -n %{name}-files-%{version}
@@ -51,12 +47,13 @@ install -Dpm 644 VERSION %{buildroot}/opt/vesta-agent/VERSION
 install -Dpm 644 vesta-agent.service %{buildroot}/usr/lib/systemd/system/vesta-agent.service
 install -Dpm 644 vesta-native-staging.service %{buildroot}/usr/lib/systemd/system/vesta-native-staging.service
 install -Dpm 644 agent.env.template %{buildroot}/etc/vesta/agent.env.example
+install -Dpm 644 file-backups.env.example %{buildroot}/etc/vesta/agent-files.env.example
 install -Dpm 644 file-backups.json.example %{buildroot}/etc/vesta/file-backups.json.example
 install -Dpm 644 native-staging.env.example %{buildroot}/etc/vesta/native-staging.env.example
 install -d %{buildroot}%{_libexecdir}/vesta-native-staging
 install -pm 644 native-staging/*.py %{buildroot}%{_libexecdir}/vesta-native-staging/
 install -d -m 750 %{buildroot}/var/lib/vesta/backups %{buildroot}/var/lib/vesta/restores %{buildroot}/var/log/vesta
-install -d -m 700 %{buildroot}/var/lib/vesta/certs
+install -d -m 700 %{buildroot}/var/lib/vesta/certs %{buildroot}/var/lib/vesta/file-backups
 install -d %{buildroot}/etc/logrotate.d %{buildroot}/etc/polkit-1/rules.d %{buildroot}/usr/lib/firewalld/services
 
 cat > %{buildroot}/etc/logrotate.d/vesta-agent <<'LOGROTATE'
@@ -85,7 +82,7 @@ cat > %{buildroot}/usr/lib/firewalld/services/vesta-agent.xml <<'FIREWALL'
 <?xml version="1.0" encoding="utf-8"?>
 <service>
   <short>Vesta Agent</short>
-  <description>Vesta KVM Backup Agent API and metrics</description>
+  <description>Vesta Backup Agent API and metrics</description>
   <port protocol="tcp" port="8090"/>
   <port protocol="tcp" port="9090"/>
 </service>
@@ -106,6 +103,48 @@ done
 restart_marker=/run/vesta-agent-rpm-restart
 if [ "$1" -gt 1 ] && systemctl is-active --quiet vesta-agent.service 2>/dev/null; then
     touch "$restart_marker"
+fi
+
+# The outgoing files package disables this same service on final erase.
+# Preserve activation, the account and environment/state paths independently.
+files_migration=/run/vesta-agent-files-rpm-migration
+if rpm -q --quiet vesta-agent-files; then
+    install -d -m 700 "$files_migration" || exit 1
+    if systemctl is-active --quiet vesta-agent.service 2>/dev/null; then
+        touch "$files_migration/active" || exit 1
+    fi
+    if systemctl is-enabled --quiet vesta-agent.service 2>/dev/null; then
+        touch "$files_migration/enabled" || exit 1
+    fi
+    install -d /etc/systemd/system/vesta-agent.service.d || exit 1
+    dropin=/etc/systemd/system/vesta-agent.service.d/10-workload-default.conf
+    if [ ! -e "$dropin" ]; then
+        cat > "$dropin" <<'FILES_DEFAULT'
+[Service]
+Environment=VESTA_WORKLOADS=files
+ProtectSystem=strict
+ReadWritePaths=/var/lib/vesta
+FILES_DEFAULT
+    fi
+elif [ "$1" -gt 1 ] &&
+    grep -Fxq 'ExecStart=/opt/vesta-agent/vesta-agent --provider=libvirt' /usr/lib/systemd/system/vesta-agent.service; then
+    # Keep the default chosen by the outgoing VM-only package.
+    install -d /etc/systemd/system/vesta-agent.service.d || exit 1
+    dropin=/etc/systemd/system/vesta-agent.service.d/10-workload-default.conf
+    if [ ! -e "$dropin" ]; then
+        cat > "$dropin" <<'VM_DEFAULT'
+[Service]
+Environment=VESTA_WORKLOADS=vm
+Environment=TLS_JOURNAL_DIR=/var/lib/vnbui/certs
+VM_DEFAULT
+    fi
+    socket_dropin=/etc/systemd/system/vesta-agent.service.d/11-native-socket.conf
+    if [ ! -e "$socket_dropin" ]; then
+        cat > "$socket_dropin" <<'NATIVE_SOCKET' || exit 1
+[Unit]
+Wants=virtqemud.socket
+NATIVE_SOCKET
+    fi
 fi
 
 # RPM runs the outgoing vnbui-agent scriptlets as a final erase. Those scriptlets
@@ -148,6 +187,8 @@ if [ "$1" -eq 1 ] && [ ! -d /var/lib/vesta-agent-rpm-migration ]; then
 
 Vesta Agent installed.
 Configure /etc/vesta/agent.env using /etc/vesta/agent.env.example.
+For a file-only host, see /etc/vesta/agent-files.env.example.
+For VM protection, install and start the supported libvirt/QEMU runtime first.
 Set the Vesta HTTPS endpoint, scoped registration inputs and site TLS files.
 Start and enable the agent with: systemctl enable --now vesta-agent
 View diagnostics with: journalctl -u vesta-agent
@@ -166,10 +207,7 @@ exit 0
 %postun
 systemctl daemon-reload >/dev/null 2>&1 || :
 if [ "$1" -eq 0 ]; then
-    # Remove only the new default credential. Preserve storage, certificates,
-    # and recovery state, including paths retained from a legacy install.
-    rm -f /var/lib/vesta/agent.key
-    logger -t vesta-agent "Package removed. Backups and recovery state preserved."
+    logger -t vesta-agent "Package removed. Agent credentials, backups and recovery state preserved."
 fi
 exit 0
 
@@ -188,7 +226,16 @@ if [ -d "$migration" ]; then
 [Service]
 User=vnbui
 Group=vnbui
+Environment=VESTA_WORKLOADS=vm
+Environment=TLS_JOURNAL_DIR=/var/lib/vnbui/certs
 LEGACY_ACCOUNT
+    socket_dropin=/etc/systemd/system/vesta-agent.service.d/11-native-socket.conf
+    if [ ! -e "$socket_dropin" ]; then
+        cat > "$socket_dropin" <<'NATIVE_SOCKET' || exit 1
+[Unit]
+Wants=virtqemud.socket
+NATIVE_SOCKET
+    fi
     if getent passwd vnbui >/dev/null; then
         sed 's/"vesta-agent"/"vnbui"/' /etc/polkit-1/rules.d/50-vesta-libvirt.rules \
             > /etc/polkit-1/rules.d/50-vesta-libvirt-legacy.rules || exit 1
@@ -255,6 +302,17 @@ LEGACY_UNIT
         "$migration/vnbui-native-staging.active" "$migration/vnbui-native-staging.enabled"
     rmdir "$migration"
 fi
+files_migration=/run/vesta-agent-files-rpm-migration
+if [ -d "$files_migration" ]; then
+    if [ -f "$files_migration/enabled" ]; then
+        systemctl enable vesta-agent.service || exit 1
+    fi
+    if [ -f "$files_migration/active" ]; then
+        systemctl start vesta-agent.service || exit 1
+    fi
+    rm -f "$files_migration/active" "$files_migration/enabled"
+    rmdir "$files_migration" || exit 1
+fi
 if [ -f "$restart_marker" ]; then
     if ! systemctl restart vesta-agent.service; then
         logger -t vesta-agent "Agent restart after RPM upgrade failed"
@@ -277,6 +335,7 @@ exit 0
 %{_bindir}/vesta-restore
 %dir /etc/vesta
 %config(noreplace) /etc/vesta/agent.env.example
+%config(noreplace) /etc/vesta/agent-files.env.example
 %config(noreplace) /etc/vesta/file-backups.json.example
 %config(noreplace) /etc/vesta/native-staging.env.example
 /usr/lib/systemd/system/vesta-agent.service
@@ -290,9 +349,13 @@ exit 0
 %dir %attr(0750,vesta-agent,vesta-agent) /var/lib/vesta/backups
 %dir %attr(0750,vesta-agent,vesta-agent) /var/lib/vesta/restores
 %dir %attr(0700,vesta-agent,vesta-agent) /var/lib/vesta/certs
+%dir %attr(0700,vesta-agent,vesta-agent) /var/lib/vesta/file-backups
 %dir %attr(0750,vesta-agent,vesta-agent) /var/log/vesta
 
 %changelog
+* Wed Dec 02 2026 Vesta Backup maintainers - 6.4.0-1
+- Serve files and libvirt from one agent and detect available host workloads.
+
 * Sat Nov 28 2026 Vesta Backup maintainers - 6.3.0-1
 - Version bump to 6.3.0
 

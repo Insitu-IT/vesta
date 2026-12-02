@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from database import SessionLocal
 from models import Backup, Agent, VM
 from config import settings
+from core.agent_scope import vm_workload_unavailable
 from core.realtime import emit_backup_event
 from core.agent_http import AgentHTTP
 from core.file_agent_http import FileAgentHTTP
@@ -286,7 +287,11 @@ class BackupExecutor:
                 .populate_existing()
                 .one_or_none()
             )
-            if agent is None or agent.status != "online":
+            if (
+                agent is None
+                or agent.status != "online"
+                or vm_workload_unavailable(getattr(agent, "capabilities", None) or {})
+            ):
                 raise StorageOwnershipError("Transaction agent unavailable")
             return vm_agent_peer(db, agent)
 

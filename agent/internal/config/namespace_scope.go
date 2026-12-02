@@ -136,7 +136,11 @@ func (c *Config) ScopeReport() map[string]interface{} {
 }
 
 // CapabilityReport refreshes existing registrations after provider upgrades.
-func (c *Config) CapabilityReport() map[string]interface{} {
+func (c *Config) CapabilityReport(providerConnected bool) map[string]interface{} {
+	vmStatus := c.VMWorkloadStatus
+	if vmStatus == "available" && !providerConnected {
+		vmStatus = "connection_unavailable"
+	}
 	var report map[string]interface{}
 	switch c.Provider {
 	case "kubevirt", "libvirt":
@@ -157,7 +161,25 @@ func (c *Config) CapabilityReport() map[string]interface{} {
 		report["s3_recovery_restore_namespaces"] = slices.Clone(c.KubevirtRestoreNamespaces)
 		report["kubevirt_restore_profiles"] = []string{models.KubeVirtSelectedDiskRestore}
 	}
+	if c.Provider == "libvirt" && vmStatus == "available" {
+		report["checkpoints"] = true
+		report["block_jobs"] = true
+	}
+	if c.Provider == "libvirt" && vmStatus != "" && vmStatus != "available" {
+		delete(report, "backup_method")
+		delete(report, "s3_recovery_restore")
+		delete(report, "incremental")
+		delete(report, "local_output")
+	}
+	if vmStatus != "" {
+		report["vm_workload_status"] = vmStatus
+		report["vm_workload_available"] = vmStatus == "available"
+	}
+	if c.FileWorkloadStatus != "" {
+		report["file_workload_status"] = c.FileWorkloadStatus
+	}
 	if len(c.ManagedFileSets) > 0 {
+		report["file_workload_status"] = "available"
 		report["managed_file_sets"] = c.ManagedFileSets
 		report["managed_file_storage"] = c.ManagedFileStorage
 	}

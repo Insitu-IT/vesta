@@ -66,11 +66,11 @@ def authorize_action(user, action):
         raise HTTPException(403, detail={"code": "operator_action_not_authorized"})
 
 
-def dispatch_metadata(db, kind, resource_ids):
+def dispatch_metadata(db, kind, resource_ids, *, org_id=None):
     """Batch projection for job lists; admission/dispatch is separate from progress."""
     if not resource_ids:
         return {}
-    rows = (
+    query = (
         db.query(OperatorDispatch, OperatorRequest.request_id)
         .join(
             OperatorRequest,
@@ -80,15 +80,18 @@ def dispatch_metadata(db, kind, resource_ids):
             OperatorDispatch.kind == kind,
             OperatorDispatch.resource_id.in_(resource_ids),
         )
-        .all()
     )
+    if org_id is not None:
+        query = query.filter(
+            OperatorDispatch.org_id == org_id, OperatorRequest.org_id == org_id
+        )
     return {
         work.resource_id: {
             "state": work.state,
             "reason": work.reason,
             "request_id": request_id,
         }
-        for work, request_id in rows
+        for work, request_id in query.all()
     }
 
 

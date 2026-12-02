@@ -12,8 +12,6 @@ import (
 
 	"vnbui/agent/internal/config"
 	"vnbui/agent/internal/metrics"
-	"vnbui/agent/internal/models"
-	"vnbui/agent/internal/provider/mock"
 )
 
 func TestAgentOmitsPathBasedPayloadDeletion(t *testing.T) {
@@ -38,9 +36,7 @@ func testServer(t *testing.T) *Server {
 		EnableAPIKeyValidation: false,
 		Hostname:               "test-host",
 	}
-	mockProv := mock.New()
-	mockProv.Connect()
-	return NewServer(cfg, "5.0.0-test", WithVMProvider(mockProv))
+	return NewServer(cfg, "5.0.0-test")
 }
 
 func TestHealthEndpoint(t *testing.T) {
@@ -166,16 +162,17 @@ func TestMetricsEndpoint(t *testing.T) {
 	}
 
 	body := w.Body.String()
-	for _, prefix := range []string{"vesta_", "vnbui_"} {
-		for _, sample := range []string{
-			"# TYPE " + prefix + "agent_backup_duration_seconds histogram",
-			prefix + `agent_backup_duration_seconds_count{backup_type="metrics-endpoint"} 1`,
-			prefix + `agent_backup_duration_seconds_sum{backup_type="metrics-endpoint"} 120`,
-		} {
-			if !strings.Contains(body, sample) {
-				t.Errorf("missing Prometheus sample %s", sample)
-			}
+	for _, sample := range []string{
+		"# TYPE vesta_agent_backup_duration_seconds histogram",
+		`vesta_agent_backup_duration_seconds_count{backup_type="metrics-endpoint"} 1`,
+		`vesta_agent_backup_duration_seconds_sum{backup_type="metrics-endpoint"} 120`,
+	} {
+		if !strings.Contains(body, sample) {
+			t.Errorf("missing Prometheus sample %s", sample)
 		}
+	}
+	if strings.Contains(body, "vnbui_") {
+		t.Error("metrics endpoint exposes legacy metric names")
 	}
 }
 
@@ -241,62 +238,6 @@ func TestPublicEndpointsNoAuth(t *testing.T) {
 	}
 }
 
-func TestListVMs(t *testing.T) {
-	srv := testServer(t)
-	req := httptest.NewRequest("GET", "/api/vms", nil)
-	w := httptest.NewRecorder()
-
-	srv.router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", w.Code)
-	}
-
-	var vms []models.VMInfo
-	json.NewDecoder(w.Body).Decode(&vms)
-
-	if len(vms) != 4 {
-		t.Errorf("expected 4 VMs, got %d", len(vms))
-	}
-	if vms[0].Name != "mock-vm-01" {
-		t.Errorf("expected mock-vm-01, got %s", vms[0].Name)
-	}
-}
-
-func TestGetVM(t *testing.T) {
-	srv := testServer(t)
-	req := httptest.NewRequest("GET", "/api/vms/mock-vm-02", nil)
-	w := httptest.NewRecorder()
-
-	srv.router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", w.Code)
-	}
-
-	var vm models.VMInfo
-	json.NewDecoder(w.Body).Decode(&vm)
-
-	if vm.Name != "mock-vm-02" {
-		t.Errorf("expected mock-vm-02, got %s", vm.Name)
-	}
-	if vm.VCPUCount != 4 {
-		t.Errorf("expected 4 vCPUs, got %d", vm.VCPUCount)
-	}
-}
-
-func TestGetVMNotFound(t *testing.T) {
-	srv := testServer(t)
-	req := httptest.NewRequest("GET", "/api/vms/nonexistent", nil)
-	w := httptest.NewRecorder()
-
-	srv.router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusNotFound {
-		t.Errorf("expected 404, got %d", w.Code)
-	}
-}
-
 func TestServerWithTLSConfig(t *testing.T) {
 	// Verify that WithTLSConfig sets the TLS config on the server
 	cfg := &config.Config{
@@ -323,17 +264,5 @@ func TestServerWithoutTLSFallback(t *testing.T) {
 	srv.router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d", w.Code)
-	}
-}
-
-func TestDiscoverVMs(t *testing.T) {
-	srv := testServer(t)
-	req := httptest.NewRequest("GET", "/api/vms/discover", nil)
-	w := httptest.NewRecorder()
-
-	srv.router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", w.Code)
 	}
 }

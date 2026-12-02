@@ -1,7 +1,6 @@
 """Exercise handler errors and validate documentation without a real provider."""
 
 import asyncio
-from types import SimpleNamespace
 
 from fastapi import FastAPI
 from httpx import AsyncClient, ASGITransport
@@ -47,32 +46,6 @@ def test_callback_decoding_and_stream_size_errors():
                 assert result.status_code == status
                 assert isinstance(result.json()["detail"], str)
                 validate(document, path, "post", status, result.json())
-
-    asyncio.run(exercise())
-
-
-def test_unsigned_s3_retirement_publishes_typed_gone_response():
-    from routers.s3_import import router
-    from deps import get_current_user
-
-    app = FastAPI()
-    app.include_router(router)
-
-    async def user():
-        return SimpleNamespace(role="admin")
-
-    app.dependency_overrides[get_current_user] = user
-    document = apply_error_contracts(app.openapi(), app.routes)
-
-    async def exercise():
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="https://test"
-        ) as client:
-            for method, path in (("post", "/api/v1/s3/import"),):
-                result = await client.request(method, path)
-                assert result.status_code == 410
-                assert document["paths"][path][method]["deprecated"] is True
-                validate(document, path, method, 410, result.json())
 
     asyncio.run(exercise())
 

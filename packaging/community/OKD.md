@@ -1,6 +1,6 @@
 # Install on OKD or OpenShift
 
-The Community kit installs the Vesta API, web console and KubeVirt agent. The images travel with the kit so a disconnected cluster can use its own registry. A customer-managed PostgreSQL service and S3-compatible bucket can stay inside your network.
+The Community installer sets up the Vesta API, web console and KubeVirt agent. The online kit pulls the three images from GHCR by digest. The offline kit carries the same images into a disconnected cluster. Your PostgreSQL service and S3-compatible bucket can stay inside your network.
 
 Start with [installation requirements](installation-requirements.md) for the database, virtualization APIs, machine architecture and storage allocations in the kit.
 
@@ -24,7 +24,7 @@ Edit `vesta.json`. Set your cluster context, destination registry, site routing 
 ./vesta install
 ```
 
-The installer checks cluster prerequisites and resource conflicts before applying the manifest. Import the bundled images once for each destination registry. Keep a private copy of the accepted manifest for maintenance and recovery.
+The installer checks cluster prerequisites and resource conflicts before applying the manifest. For an online installation, keep the default GHCR registry and the cluster will pull the images directly. To use a mirror, set its prefix in the manifest and run `import-images`. The offline installer copies the images from disk. Keep a private copy of your manifest for maintenance and recovery.
 
 ## Connect the first agent
 

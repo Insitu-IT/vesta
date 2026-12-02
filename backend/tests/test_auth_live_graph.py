@@ -162,9 +162,9 @@ async def check_post_lifespan_graph(monkeypatch, demo, bits):
         catalog = next(row for row in rows if row["path"] == report_catalog[1])
         assert "deps:get_current_user" in catalog["dependencies"]
         assert len(actual - file_routes - recovery_routes - {report_catalog}) == (
-            195
+            182
             if demo
-            else 199
+            else 186
             + sum(
                 count
                 for feature, count in zip(FEATURES, (5, 4, 4))

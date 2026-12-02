@@ -55,7 +55,7 @@ The interactive demo has its own synthetic data and routes under `/api/v1/demo/`
 
 ## Deprecated operations
 
-Existing scripts can keep using the following calls while you migrate. Paths in the table are relative to `/api/v1`. On a deprecated call the server returns a `Deprecation` header and a link to this guide. The installed OpenAPI document marks the operation or parameter and gives its replacement where one exists.
+Vesta 6.4 removes the operations and response modes listed below. Vesta 6.3 marks them in OpenAPI and sends migration guidance in the `Deprecation` and `Link` headers. Paths in the table are relative to `/api/v1`.
 
 | If your script uses | What to use now |
 | --- | --- |
@@ -63,10 +63,10 @@ Existing scripts can keep using the following calls while you migrate. Paths in 
 | `GET /health/agents`, `/health/backups`, `/health/system` or `/health/detailed` | Read the sections you need from `GET /health`. For individual agents or failed jobs, read the agent or backup list. Update field mappings when switching. |
 | `GET /stats` | Use `GET /dashboard/summary` for the dashboard. The older completed and failed counts span all retained records. The dashboard's recent counts cover 24 hours. |
 | `GET /s3/discover` | Send `POST /recovery/s3/discover` with the trust settings and cursor in the request body. This lists recovery points without modifying backups. |
-| `POST /s3/import` | This returns HTTP 410. Use recovery discovery to find signed points and restore to a fresh destination. See [recovery from S3](../packaging/okd/runbooks/bucket-recovery.md) for older generations and independent recovery. |
+| `POST /s3/import` | Use recovery discovery to find signed points and restore to a fresh destination. See [recovery from S3](../packaging/okd/runbooks/bucket-recovery.md) for older generations and independent recovery. |
 | `PUT /settings/{setting_id}` | Use `PUT /settings/v3` for the keys listed by `GET /settings/v3`. Use the named settings in `PUT /settings` for the remaining supported values. Row IDs are local to each installation. |
-| `POST /backups/{backup_id}/retry-upload` | Read the original attempt first. The old request records a refused replay. If the attempt is eligible and you intend to resume work, use `POST /backups/{backup_id}/resume`. |
-| `/notifications/rules` and `/notifications/rules/{rule_id}` | You can read stored rule definitions. Delivery uses the global preferences at `/notifications/settings`. Rule definitions have no effect on dispatch. |
+| `POST /backups/{backup_id}/retry-upload` | Read the original attempt first. If the attempt is eligible and you intend to resume work, use `POST /backups/{backup_id}/resume`. |
+| `/notifications/rules` and `/notifications/rules/{rule_id}` | Use `GET /notifications/rule-history` to export saved definitions, including recipients, conditions and templates. Page with `skip` and `limit` while `has_more` is true. Delivery uses the global preferences at `/notifications/settings`. |
 | `GET /updates` without `contract=2`, including `?since=…` | Request `/updates?contract=2`, keep the returned `next_cursor`, and pass it as `cursor` on the next read. When the server requests a reset, refresh the affected resource lists. |
 
-To find scripts that still use an older operation, read the local Prometheus counter `vesta_api_deprecated_requests_total`. Its labels identify the HTTP method, route template and response mode. A future breaking release will announce removals in the release notes. Agent integrations have a separate [agent migration guide](operating-with-agents.md).
+Before an upgrade from 6.3, check the installation’s `vesta_api_deprecated_requests_total` counter for callers that need migration. The 6.4 server returns HTTP 404 or 405 for removed methods and a coded HTTP 400 for timestamp polling. Use the installed OpenAPI document when updating API clients. [Agent migration guide](operating-with-agents.md#migrate-direct-vesta-agent-http-clients)

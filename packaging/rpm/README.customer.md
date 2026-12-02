@@ -1,10 +1,9 @@
-# Install a native libvirt agent package
+# Install the Vesta Agent RPM
 
-Use a native RPM supplied for your host's supported profile. [GitHub Releases](https://github.com/Insitu-IT/vesta/releases/latest) lists the available assets. The OKD kit includes the KubeVirt agent. If there is no matching native package for your host, ask in [GitHub Issues](https://github.com/Insitu-IT/vesta/issues) before installing.
-
-This RPM installs the native libvirt agent, its systemd service, the raw-disk
-restore command, and native staging/recovery helpers. It does not install the
-backend/UI or configure storage, keys, authentication or scheduling for the site.
+Use the Vesta Agent RPM for the host's Enterprise Linux release. The same RPM
+supports Linux file sets and native libvirt VMs. It includes the systemd service,
+the offline `vesta-restore` command, and optional native staging and recovery tools.
+[GitHub Releases](https://github.com/Insitu-IT/vesta/releases/latest)
 
 Consult the licence and notices for the exact RPM release you installed. The
 RPM includes the full product licence and upstream dependency notices as
@@ -13,7 +12,21 @@ with redistributed packages.
 
 ## Host requirements and configuration
 
-Use the x86_64 RPM for your Enterprise Linux major version. Choose the filename containing `.el9.` or `.el10.`. Native push backup accepts libvirt **11.10.x or 12.7.x**, a running QEMU **10.1.x** domain and **qemu-img 10.1.x**. The host also needs the libvirt QEMU driver and Python bindings, systemd, ACL and polkit support. Check the running domain and its backup and checkpoint interfaces before protecting important VMs. [Host requirements](../community/installation-requirements.md)
+Choose the x86_64 filename containing `.el9.` or `.el10.`.
+On a file-only host, use `/etc/vesta/agent-files.env.example` as the starting
+environment and declare only the directories to protect in
+`/etc/vesta/file-backups.json`. The agent can enroll before creating that
+file. On VM hosts, use `/etc/vesta/agent.env.example` and provide access to
+`qemu:///system`. Native push requires libvirt **11.10.x or 12.7.x**, the
+libvirt QEMU driver and Python bindings, **qemu-img 10.1.x**, a running domain
+using **QEMU 10.1.x**, and libvirt socket, QEMU directory ACL and SELinux access.
+Check the source domain's backup and checkpoint interfaces before protecting it.
+
+The service defaults to `VESTA_WORKLOADS=auto`. Use `vm`, `files`, or
+`vm,files` in `/etc/vesta/agent.env` to select the workloads explicitly.
+On mixed hosts with an unavailable VM runtime, the agent reports the condition
+and keeps the configured file backup workload available. Restart the agent after
+restoring libvirt or configuring a file set.
 
 Provision `/etc/vesta/agent.env` privately with the site's backend URL, serving
 and client trust, scoped registration/authentication inputs and stable identity.
@@ -38,14 +51,19 @@ For upgrades from the former package name, see the [RPM lifecycle guide](INSTALL
 
 ## Diagnostics and recovery
 
-The host administrator can read ordinary service status and bounded logs:
+The Agents console shows reported workload availability. The host administrator
+can inspect the running service and its journal during active backups:
 
 ```bash
 systemctl status vesta-agent --no-pager
-journalctl -u vesta-agent --since '1 hour ago' -n 200 --no-pager -o short-iso
+journalctl -u vesta-agent -b --no-pager -o short-iso
 ```
 
-New agent monitoring queries can use the `vesta_agent_` metric prefix. The agent exposes the same samples under the previous prefix for existing dashboards and alerts. Use one prefix per query.
+At the default log level, look for `workload availability` for the effective
+mode and workload states evaluated by the service account. Check preceding
+journal entries when a workload or initial startup fails.
+
+Agent metrics use the `vesta_agent_` prefix. Update saved dashboards and alerts that use the previous prefix before upgrading the agent.
 
 Use the backend's System Health diagnostic download to correlate agent and
 operation UUIDs. Raw logs may contain customer information; inspect/sanitize

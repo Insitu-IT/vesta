@@ -100,7 +100,7 @@ def test_community_backend_payload_ships_assets_and_notices():
     dockerfile = (BACKEND / "Dockerfile").read_text()
     assert "api_docs.py" in dockerfile
     assert "COPY static/api-docs/ static/api-docs/" in dockerfile
-    assert "COPY notices/api-docs/ /usr/share/licenses/vnbui/api-docs/" in dockerfile
+    assert "COPY notices/api-docs/ /usr/share/licenses/vesta/api-docs/" in dockerfile
 
 
 @pytest.mark.parametrize("root_path", ["", "/gateway"])

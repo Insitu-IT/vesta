@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"vnbui/agent/internal/config"
 	"vnbui/agent/internal/models"
+	kvtypes "vnbui/agent/internal/provider/kubevirt"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -36,10 +38,14 @@ func restorePrefix(s *restoreState) string {
 	return prefix
 }
 func resourceName(s *restoreState) string { return restorePrefix(s) + "-restore-" + s.PlanSHA[:24] }
+
+// Ownership keys are part of the cross-release custody contract.
+const restoreOwnershipDomain = "vnbui.io/"
+
 func metadata(s *restoreState, name string) map[string]interface{} {
 	return map[string]interface{}{"name": name, "namespace": s.Request.Target.Namespace,
-		"labels":      map[string]interface{}{"app.kubernetes.io/managed-by": restorePrefix(s), "vnbui.io/restore-id": s.Request.RestoreID},
-		"annotations": map[string]interface{}{"vnbui.io/restore-token": s.Token, "vnbui.io/restore-plan": s.PlanSHA, "vnbui.io/restore-org": s.Request.OrgID}}
+		"labels":      map[string]interface{}{"app.kubernetes.io/managed-by": restorePrefix(s), restoreOwnershipDomain + "restore-id": s.Request.RestoreID},
+		"annotations": map[string]interface{}{restoreOwnershipDomain + "restore-token": s.Token, restoreOwnershipDomain + "restore-plan": s.PlanSHA, restoreOwnershipDomain + "restore-org": s.Request.OrgID}}
 }
 
 func (e *Executor) reconcile(ctx context.Context, s *restoreState) error {
@@ -287,7 +293,7 @@ func (e *Executor) ensure(ctx context.Context, s *restoreState, gvr schema.Group
 	client := e.dynamic.Resource(gvr).Namespace(s.Request.Target.Namespace)
 	current, err := client.Get(ctx, name, metav1.GetOptions{})
 	if err == nil {
-		if current.GetUID() == "" || current.GetDeletionTimestamp() != nil || (known != "" && string(current.GetUID()) != known) || !ownedMatches(current, desired, gvr) {
+		if current.GetUID() == "" || current.GetDeletionTimestamp() != nil || (known != "" && string(current.GetUID()) != known) || !ownedMatches(current, desired, gvr, "/vnbui-restore") {
 			return "", fmt.Errorf("%w: resource collision or mutation", errHeld)
 		}
 		if s.Inflight == key {
@@ -312,7 +318,7 @@ func (e *Executor) ensure(ctx context.Context, s *restoreState, gvr schema.Group
 	if err != nil {
 		return "", err
 	}
-	if created.GetUID() == "" || !ownedMatches(created, desired, gvr) {
+	if created.GetUID() == "" || !ownedMatches(created, desired, gvr, "") {
 		return "", errHeld
 	}
 	// UID and cleared intent are persisted by the caller in one next save.
@@ -320,16 +326,26 @@ func (e *Executor) ensure(ctx context.Context, s *restoreState, gvr schema.Group
 	return string(created.GetUID()), nil
 }
 
-func ownedMatches(actual, wanted *unstructured.Unstructured, gvr schema.GroupVersionResource) bool {
+func ownedMatches(actual, wanted *unstructured.Unstructured, gvr schema.GroupVersionResource, legacyCommand string) bool {
 	if actual.GetName() != wanted.GetName() || actual.GetNamespace() != wanted.GetNamespace() || len(actual.GetOwnerReferences()) != 0 {
 		return false
 	}
-	for key, value := range wanted.GetAnnotations() {
-		if actual.GetAnnotations()[key] != value {
+	annotations := actual.GetAnnotations()
+	for key, want := range wanted.GetAnnotations() {
+		value, found := annotations[key]
+		if _, alternate := annotations["vesta.io/"+strings.TrimPrefix(key, restoreOwnershipDomain)]; !found || value != want || alternate {
 			return false
 		}
 	}
 	comparison := wanted.DeepCopy()
+	if gvr == jobGVR {
+		// Compare the worker separately so API defaults are bounded and
+		// only the historical executable path can differ from the plan.
+		if !matchesRestoreWorker(actual, wanted, legacyCommand) {
+			return false
+		}
+		unstructured.RemoveNestedField(comparison.Object, "spec", "template", "spec", "containers")
+	}
 	if gvr == pvcGVR {
 		actualSize, _, _ := unstructured.NestedString(actual.Object, "spec", "resources", "requests", "storage")
 		wantedSize, _, _ := unstructured.NestedString(wanted.Object, "spec", "resources", "requests", "storage")
@@ -353,6 +369,25 @@ func ownedMatches(actual, wanted *unstructured.Unstructured, gvr schema.GroupVer
 		}
 	}
 	return true
+}
+
+func matchesRestoreWorker(actual, wanted *unstructured.Unstructured, legacyCommand string) bool {
+	observed, _, err := unstructured.NestedMap(actual.Object, "spec", "template", "spec")
+	if err != nil {
+		return false
+	}
+	for _, field := range []string{"initContainers", "ephemeralContainers"} {
+		if values, _, err := unstructured.NestedSlice(observed, field); err != nil || len(values) != 0 {
+			return false
+		}
+	}
+	containers, _, err := unstructured.NestedSlice(observed, "containers")
+	if err != nil || len(containers) != 1 {
+		return false
+	}
+	got, ok := containers[0].(map[string]interface{})
+	expected, _, _ := unstructured.NestedSlice(wanted.Object, "spec", "template", "spec", "containers")
+	return ok && kvtypes.MatchesWorkerContainer(got, expected[0].(map[string]interface{}), legacyCommand)
 }
 
 // Server-defaulted map fields are allowed; every planned field and array entry
@@ -406,7 +441,7 @@ func workerJob(s *restoreState) *unstructured.Unstructured {
 	if s.Budget != nil {
 		seconds = s.Budget.Budget.RunSeconds
 	}
-	container := map[string]interface{}{"name": "restore", "image": s.Image, "imagePullPolicy": "IfNotPresent", "command": []interface{}{"/vnbui-restore"}, "args": []interface{}{"-worker", "/run/restore/request.json", "-timeout", (time.Duration(seconds) * time.Second).String()},
+	container := map[string]interface{}{"name": "restore", "image": s.Image, "imagePullPolicy": "IfNotPresent", "command": []interface{}{"/vesta-restore"}, "args": []interface{}{"-worker", "/run/restore/request.json", "-timeout", (time.Duration(seconds) * time.Second).String()},
 		"volumeMounts": mounts, "volumeDevices": devices, "resources": map[string]interface{}{"requests": map[string]interface{}{"cpu": "100m", "memory": "128Mi"}, "limits": map[string]interface{}{"memory": "1Gi"}},
 		"securityContext": map[string]interface{}{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": map[string]interface{}{"drop": []interface{}{"ALL"}}}}
 	if s.Budget != nil {
@@ -420,7 +455,7 @@ func workerJob(s *restoreState) *unstructured.Unstructured {
 	}
 	return &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "batch/v1", "kind": "Job", "metadata": metadata(s, resourceName(s)), "spec": map[string]interface{}{
 		"backoffLimit": int64(0), "parallelism": int64(1), "completions": int64(1), "activeDeadlineSeconds": seconds, "suspend": false, "podReplacementPolicy": "Failed",
-		"template": map[string]interface{}{"metadata": map[string]interface{}{"labels": map[string]interface{}{"app.kubernetes.io/managed-by": restorePrefix(s), "vnbui.io/restore-id": s.Request.RestoreID}}, "spec": map[string]interface{}{
+		"template": map[string]interface{}{"metadata": map[string]interface{}{"labels": map[string]interface{}{"app.kubernetes.io/managed-by": restorePrefix(s), restoreOwnershipDomain + "restore-id": s.Request.RestoreID}}, "spec": map[string]interface{}{
 			"serviceAccountName": restorePrefix(s) + "-restore-worker", "automountServiceAccountToken": false, "restartPolicy": "Never", "securityContext": map[string]interface{}{"runAsNonRoot": true, "runAsUser": int64(107), "runAsGroup": int64(107), "fsGroup": int64(107), "seccompProfile": map[string]interface{}{"type": "RuntimeDefault"}},
 			"containers": []interface{}{container}, "volumes": volumes}}}}}
 }

@@ -4,7 +4,7 @@ Start with the prebuilt Linux amd64 kit and a disposable VM. For an existing sit
 
 ## Verify and unpack the kit
 
-Open the [latest release](https://github.com/Insitu-IT/vesta/releases/latest). Download the OKD kit, `SHA256SUMS`, `SHA256SUMS.asc` and the `.gpg` keyring into an empty directory. On your first installation, confirm the signing key fingerprint with your administrator.
+Choose the online kit for a cluster that can reach GHCR, or the offline kit to carry the images into a disconnected network. Download one kit, `SHA256SUMS`, `SHA256SUMS.asc` and the `.gpg` keyring into an empty directory. On your first installation, confirm the signing key fingerprint with your administrator. [Latest release](https://github.com/Insitu-IT/vesta/releases/latest)
 
 ```sh
 gpgv --keyring "$PWD"/vesta-release-*.gpg SHA256SUMS.asc SHA256SUMS &&
@@ -15,7 +15,7 @@ Look for a good signature and `OK` beside the installation kit. Extract it to a 
 
 ```sh
 mkdir -m 700 vesta-install
-tar -xzf ./*-okd-amd64.tar.gz -C vesta-install
+tar -xzf ./*-okd-*-amd64.tar.gz -C vesta-install
 cd vesta-install
 ./vesta verify
 ./vesta init
@@ -31,7 +31,7 @@ Edit the generated `vesta.json`. Enter your cluster context, registry, namespace
 ./vesta install
 ```
 
-The kit carries the application images with it. Skip the image import if the exact images are already in your registry. The launcher discovers `vesta.json` in the current directory. To use another copy, pass its path, for example `./vesta check --manifest /private/vesta/site.json`.
+With the online kit, the default registry is `ghcr.io/insitu-it/vesta` and the cluster pulls by digest. Use `import-images` when mirroring into your own registry. The offline kit imports the bundled images without internet access. The launcher reads `vesta.json` in the current directory, or accepts `--manifest /private/vesta/site.json` after the command.
 
 ## Connect a workload and try recovery
 

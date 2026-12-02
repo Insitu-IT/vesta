@@ -14,7 +14,7 @@ vesta-cli version
 vesta-cli doctor --offline
 ```
 
-The offline report describes the API contract built into this CLI. `vesta-cli discover` lists the commands it understands. The release’s compliance download includes the CLI license, dependency inventory and notices.
+The offline report describes the API contract built into this CLI. `vesta-cli discover` lists the commands it understands. The release’s licenses-and-SBOM download includes the CLI license, dependency inventory and notices.
 
 ## Connect to your installation
 
@@ -53,7 +53,7 @@ vesta-cli discover | jq '.operations[] | select(.lifecycle) | {method, path, lif
 vesta-cli realtime get-updates --help
 ```
 
-Help also marks individual options such as the old timestamp argument for realtime updates. Supported older commands still send the request you chose. The retired unsigned S3 import reports `not_sent` and makes no request. [API migration guide](operator-api.md#deprecated-operations)
+CLI 0.4 uses the Vesta 6.3 contract for generated commands. Those commands can still display deprecated methods or flags when connected to Vesta 6.4. For realtime updates, use `vesta-cli watch` with its default cursor protocol. The server returns HTTP 400 for `watch --legacy`. [API migration guide](operator-api.md#deprecated-operations)
 
 ## Work with Linux file backups
 

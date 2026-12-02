@@ -39,6 +39,7 @@ type Service struct {
 	maxBackoff        float64
 	controllerRequest uint64
 	controllerApplied uint64
+	lastVMStatus      string
 
 	// Callbacks for dynamic state
 	activeBackups          func() int
@@ -175,10 +176,17 @@ func (s *Service) sendHeartbeat() {
 	load15m := info.LoadAverage15m
 	storagePath := s.cfg.StorageMeasurementPath()
 	storageFree, storageTotal, diskPercent := info.DiskValues()
-	capabilities := s.cfg.CapabilityReport()
 	providerAlive := s.providerAlive()
-	if s.cfg.Provider == "libvirt" && len(s.cfg.ManagedFileSets) > 0 {
-		capabilities["vm_workload_available"] = providerAlive
+	capabilities := s.cfg.CapabilityReport(providerAlive)
+	if status, ok := capabilities["vm_workload_status"].(string); ok {
+		s.mu.Lock()
+		previous := s.lastVMStatus
+		s.lastVMStatus = status
+		s.mu.Unlock()
+		if previous != "" && previous != status {
+			slog.Info("workload availability", "provider", s.cfg.Provider, "vm_status", status,
+				"file_status", capabilities["file_workload_status"])
+		}
 	}
 	if capabilities != nil && s.diskAdmissionThreshold != nil {
 		if limit := s.diskAdmissionThreshold(); limit > 0 && limit <= 100 {

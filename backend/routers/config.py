@@ -22,7 +22,6 @@ from core.notification_settings import (
     SMTP_KEYS,
     SYSTEM_FIELDS,
     notification_patch,
-    read_notification_settings,
     resolve_notification_settings,
     store_notification_preferences,
 )
@@ -191,7 +190,6 @@ async def update_settings_bulk(
 
 
 # V3 SETTINGS ENDPOINTS (S3 + OIDC)
-# NOTE: These must be defined BEFORE /settings/{setting_id} to avoid route conflict
 
 
 @router.get("/settings/v3")
@@ -343,65 +341,6 @@ async def test_s3_connection(
                 status_code=400, detail="S3 credentials not configured or invalid"
             )
         raise HTTPException(status_code=400, detail=f"S3 connection failed: {str(e)}")
-
-
-# Legacy settings endpoint - must be AFTER /settings/v3 to avoid route conflict
-@router.put("/settings/{setting_id}")
-async def update_setting(
-    setting_id: str,
-    update_data: dict,
-    current_user=Depends(get_installation_admin),
-    db: Session = Depends(get_installation_db),
-):
-    """Update a system setting"""
-
-    setting = db.query(SystemSettings).filter(SystemSettings.id == setting_id).first()
-    if not setting:
-        raise HTTPException(status_code=404, detail="Setting not found")
-
-    new_value = update_data.get("value")
-    is_notification_preference = (
-        setting.category == NOTIFICATION_CATEGORY and setting.key in SYSTEM_FIELDS
-    )
-    try:
-        validate_legacy_key(setting.key)
-        if is_notification_preference and "value" in update_data:
-            patch = notification_patch({setting.key: new_value}, SYSTEM_FIELDS)
-            store_notification_preferences(db, patch, current_user.id)
-        elif new_value is not None:
-            setting.value, setting.value_type = encode_legacy_value(
-                setting.key, new_value, setting.value_type
-            )
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from None
-
-    if not is_notification_preference:
-        setting.updated_by = current_user.id
-        setting.updated_at = datetime.utcnow()
-    db.commit()
-    invalidate_cache()
-
-    returned_value = setting.value if legacy_value_visible(setting.key) else None
-    if is_notification_preference:
-        effective = read_notification_settings(db)[SYSTEM_FIELDS[setting.key]]
-        returned_value = "true" if effective else "false"
-
-    log_activity(
-        db,
-        current_user,
-        action="setting_updated",
-        resource_type="setting",
-        resource_id=setting.id,
-        details={
-            "category": setting.category,
-            "key": setting.key,
-        },
-    )
-
-    return {
-        "message": "Setting updated",
-        "setting": {"id": setting.id, "key": setting.key, "value": returned_value},
-    }
 
 
 @router.post("/settings/test-email")

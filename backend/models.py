@@ -1422,7 +1422,7 @@ class SystemSettings(Base):
 
 
 class NotificationRule(OrganizationScoped, Base):
-    """Notification rule model - defines when and how to send notifications"""
+    """Historical notification rule metadata retained for export and log attribution."""
 
     __tablename__ = "notification_rules"
 

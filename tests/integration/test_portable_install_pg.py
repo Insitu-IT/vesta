@@ -23,6 +23,18 @@ def test_fresh_portable_install_and_nonowner_runtime():
         )
         assert result["runtime_role"] == role
         assert "backups" in inspect(connection).get_table_names()
+        assert connection.execute(
+            text("SELECT value,source FROM settings_v3 WHERE key='storage.path'")
+        ).one() == ("/var/lib/vesta/backups", "default")
+        assert (
+            connection.scalar(
+                text(
+                    "SELECT value FROM system_settings "
+                    "WHERE category='storage' AND key='backup_storage_path'"
+                )
+            )
+            == "/var/lib/vesta/backups"
+        )
         organizations = connection.execute(
             text("SELECT id,name FROM organizations ORDER BY id")
         ).all()

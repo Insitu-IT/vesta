@@ -14,7 +14,13 @@ from sqlalchemy.orm import Session
 
 from .fixture import FIXTURE_VERSION, build_fixture
 
-COOKIE_NAME = "vnbui_demo_session"
+COOKIE_NAME = "vesta_demo_session"
+LEGACY_COOKIE_NAME = "vnbui_demo_session"
+
+
+def session_token(current: str | None, legacy: str | None) -> str | None:
+    """Use an existing session across upgrades, preferring the current cookie."""
+    return current if current is not None else legacy
 
 
 class DemoSessionError(ValueError):
@@ -128,19 +134,17 @@ class DemoSessionService:
         self.db.refresh(session)
         return session
 
-    def destroy(self, token: str | None) -> bool:
-        if not token:
+    def destroy(self, *tokens: str | None) -> bool:
+        token_hashes = {_token_hash(token) for token in tokens if token}
+        if not token_hashes:
             return False
-        session = (
+        deleted = (
             self.db.query(DemoSession)
-            .filter(DemoSession.token_hash == _token_hash(token))
-            .first()
+            .filter(DemoSession.token_hash.in_(token_hashes))
+            .delete(synchronize_session="fetch")
         )
-        if session is None:
-            return False
-        self.db.delete(session)
         self.db.commit()
-        return True
+        return deleted > 0
 
     def cleanup_expired(self) -> int:
         now = self.now_fn()

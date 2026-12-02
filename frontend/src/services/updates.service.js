@@ -71,7 +71,9 @@ class UpdateService {
         if (!token) return;
         let socket;
         try {
-            socket = new WebSocket(this.getWebSocketUrl(), ['vnbui', `bearer.${token}`]);
+            // Older servers negotiate the original protocol on a normal reconnect.
+            const protocols = this.reconnectAttempts > 0 ? ['vesta', 'vnbui'] : ['vesta'];
+            socket = new WebSocket(this.getWebSocketUrl(), [...protocols, `bearer.${token}`]);
         } catch {
             this.handleConnectionFailure();
             return;

@@ -139,6 +139,32 @@ def install_empty(connection, *, runtime_role, expected_database):
         )
     apply_default_runtime_grants(connection, runtime_role)
     command.upgrade(_configuration(connection), "head")
+    # Only new empty installations receive a new path. The legacy row is
+    # exposed by the old settings API, so initialize both settings views.
+    previous_platform = connection.scalar(
+        text("SELECT current_setting('app.platform_admin', true)")
+    )
+    connection.execute(text("SELECT set_config('app.platform_admin','true',true)"))
+    connection.execute(
+        text(
+            "INSERT INTO settings_v3 (key,value,value_type,source) "
+            "VALUES ('storage.path',:path,'string','default') "
+            "ON CONFLICT (key) DO NOTHING"
+        ),
+        {"path": "/var/lib/vesta/backups"},
+    )
+    connection.execute(
+        text(
+            "UPDATE system_settings SET value=:path "
+            "WHERE category='storage' AND key='backup_storage_path' "
+            "AND value='/var/lib/vnbui/backups'"
+        ),
+        {"path": "/var/lib/vesta/backups"},
+    )
+    connection.execute(
+        text("SELECT set_config('app.platform_admin',:previous,true)"),
+        {"previous": previous_platform or ""},
+    )
     apply_current_runtime_grants(connection, runtime_role)
     assert_schema_current(connection)
     return {

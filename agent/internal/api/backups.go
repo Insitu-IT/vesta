@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -179,89 +177,4 @@ func (h *BackupHandler) CancelBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
-}
-
-// StartUpload handles POST /api/backups/{id}/upload — trigger S3 upload for existing backup.
-func (h *BackupHandler) StartUpload(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-
-	var body struct {
-		OutputPath string `json:"output_path"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.OutputPath == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"detail": "output_path required",
-		})
-		return
-	}
-
-	uploader, ok := h.executor.(backup.LegacyUploadExecutor)
-	if !ok {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{
-			"detail": "path-only upload is unsupported by this agent",
-		})
-		return
-	}
-	progress, err := uploader.StartUpload(id, body.OutputPath)
-	if errors.Is(err, backup.ErrUploadNotApplicable) {
-		writeJSON(w, http.StatusOK, map[string]string{
-			"status": "already_uploaded",
-			"detail": "this agent uses stream-through; upload is part of backup",
-		})
-		return
-	}
-	if err != nil {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{
-			"detail": err.Error(),
-		})
-		return
-	}
-
-	writeJSON(w, http.StatusAccepted, progress)
-}
-
-// StreamProgress handles GET /api/backups/{id}/stream — SSE endpoint.
-func (h *BackupHandler) StreamProgress(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		http.Error(w, "streaming not supported", http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
-
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-r.Context().Done():
-			return
-		case <-ticker.C:
-			progress := h.executor.GetProgress(id)
-			if progress == nil {
-				fmt.Fprintf(w, "data: {\"error\": \"not found\"}\n\n")
-				flusher.Flush()
-				return
-			}
-
-			data, _ := json.Marshal(progress)
-			fmt.Fprintf(w, "data: %s\n\n", data)
-			flusher.Flush()
-
-			// Stop streaming when complete
-			if progress.Status == models.TaskStatusCompleted ||
-				progress.Status == models.TaskStatusFailed ||
-				progress.Status == models.TaskStatusCleanupRequired ||
-				progress.Status == models.TaskStatusCancelled {
-				return
-			}
-		}
-	}
 }

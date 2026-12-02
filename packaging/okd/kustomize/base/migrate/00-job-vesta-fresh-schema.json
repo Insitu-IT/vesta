@@ -100,24 +100,12 @@
                 "value": "community"
               },
               {
-                "name": "VNBUI_EDITION",
-                "value": "$(VESTA_EDITION)"
-              },
-              {
                 "name": "VESTA_AUTH_MODE",
                 "value": "single_organization"
               },
               {
-                "name": "VNBUI_AUTH_MODE",
-                "value": "$(VESTA_AUTH_MODE)"
-              },
-              {
                 "name": "VESTA_ENABLED_MODULES",
                 "value": "[]"
-              },
-              {
-                "name": "VNBUI_ENABLED_MODULES",
-                "value": "$(VESTA_ENABLED_MODULES)"
               }
             ]
           }

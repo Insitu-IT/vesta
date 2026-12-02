@@ -698,3 +698,38 @@ func TestHeartbeatDoesNotFollowRedirectOrTrustPlainHTTP(t *testing.T) {
 	default:
 	}
 }
+
+func TestNativeDisconnectWithdrawsVMOffersAndKeepsFileWorkload(t *testing.T) {
+	received := make(chan models.AgentHeartbeat, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var hb models.AgentHeartbeat
+		if err := json.NewDecoder(r.Body).Decode(&hb); err != nil {
+			t.Error(err)
+		}
+		received <- hb
+		_ = json.NewEncoder(w).Encode(models.HeartbeatResponse{Status: "ok"})
+	}))
+	defer srv.Close()
+
+	cfg := testConfig(srv.URL)
+	cfg.Provider = "libvirt"
+	cfg.VMWorkloadStatus = "available"
+	cfg.ManagedFileSets = []string{"exports"}
+	svc := New(cfg, srv.Client(), "6.4.0")
+	connected := true
+	svc.SetCallbacks(func() int { return 0 }, func() int { return 0 }, func() bool { return connected })
+	for _, alive := range []bool{true, false, true} {
+		connected = alive
+		svc.sendHeartbeat()
+		hb := <-received
+		if hb.Status != "online" || hb.ProviderAccessible != alive || hb.Capabilities["vm_workload_available"] != alive ||
+			hb.Capabilities["file_workload_status"] != "available" {
+			t.Fatalf("incorrect workload status during transition: %#v", hb.Capabilities)
+		}
+		for _, field := range []string{"backup_method", "incremental", "local_output", "s3_recovery_restore", "checkpoints", "block_jobs"} {
+			if _, present := hb.Capabilities[field]; present != alive {
+				t.Fatalf("incorrect %s offer with provider connected=%v", field, alive)
+			}
+		}
+	}
+}

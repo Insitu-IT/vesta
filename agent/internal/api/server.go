@@ -14,7 +14,6 @@ import (
 
 	"vnbui/agent/internal/backup"
 	"vnbui/agent/internal/config"
-	"vnbui/agent/internal/provider"
 	"vnbui/agent/internal/resources"
 	"vnbui/agent/internal/restore"
 )
@@ -55,13 +54,6 @@ func NewServer(cfg *config.Config, version string, opts ...ServerOption) *Server
 
 	// Authenticated API routes
 	r.Route("/api", func(r chi.Router) {
-		legacy := chi.NewRouter()
-		r.Use(legacyOperationHeaders(legacy))
-		mountLegacy := func(routes chi.Router, method, path string, handler http.HandlerFunc) {
-			legacy.MethodFunc(method, path, http.NotFound)
-			routes.MethodFunc(method, path, handler)
-		}
-
 		// IP whitelist + orchestrator key auth
 		if len(cfg.AllowedOrchestratorIPs) > 0 {
 			r.Use(IPWhitelist(cfg.AllowedOrchestratorIPs))
@@ -78,24 +70,22 @@ func NewServer(cfg *config.Config, version string, opts ...ServerOption) *Server
 		r.Get("/health/capacity", health.Capacity)
 		common.Get("/version", health.Version)
 
-		if o.vmAvailable != nil && o.vmProvider == nil {
+		if o.backupExecutor == nil && o.vmAvailable != nil && !o.vmAvailable() {
 			// A mixed installation still owns its VM operations while libvirt is down.
 			// An unavailable response lets callers keep their accepted work for recovery.
 			unavailable := func(w http.ResponseWriter, _ *http.Request) {
 				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"detail": "VM workload unavailable. Restart the agent after libvirt recovers."})
 			}
-			for _, prefix := range []string{"/vms", "/backups", "/restores", "/verifications"} {
-				r.HandleFunc(prefix, unavailable)
-				r.HandleFunc(prefix+"/*", unavailable)
-			}
-		}
-
-		// VM endpoints
-		if o.vmProvider != nil {
-			vmh := NewVMHandler(o.vmProvider)
-			mountLegacy(r, http.MethodGet, "/vms", requireVMAvailability(o.vmAvailable, vmh.ListVMs))
-			mountLegacy(r, http.MethodGet, "/vms/discover", requireVMAvailability(o.vmAvailable, vmh.DiscoverVMs))
-			mountLegacy(r, http.MethodGet, "/vms/{name}", requireVMAvailability(o.vmAvailable, vmh.GetVM))
+			vm.Post("/backups", unavailable)
+			vm.Post("/backups/{id}/retire", unavailable)
+			r.Get("/backups/{id}", unavailable)
+			r.Delete("/backups/{id}", unavailable)
+			vm.Post("/restores", unavailable)
+			vm.Get("/restores/{id}", unavailable)
+			vm.Get("/verifications/capability", unavailable)
+			vm.Post("/verifications", unavailable)
+			vm.Get("/verifications/{id}", unavailable)
+			vm.Post("/verifications/{id}/cancel", unavailable)
 		}
 
 		// Backup endpoints
@@ -109,8 +99,6 @@ func NewServer(cfg *config.Config, version string, opts ...ServerOption) *Server
 			vm.Post("/backups/{id}/retire", bh.RetireStorageTransaction)
 			r.Get("/backups/{id}", bh.GetBackup)
 			r.Delete("/backups/{id}", bh.CancelBackup)
-			mountLegacy(vm, http.MethodPost, "/backups/{id}/upload", bh.StartUpload)
-			mountLegacy(r, http.MethodGet, "/backups/{id}/stream", bh.StreamProgress)
 		}
 
 		// Restore endpoints
@@ -119,7 +107,6 @@ func NewServer(cfg *config.Config, version string, opts ...ServerOption) *Server
 			rh.freshSecure = cfg.EnableAPIKeyValidation && cfg.OrchestratorAPIKey != "" && o.tlsConfig != nil
 			vm.Post("/restores", requireVMAvailability(o.vmAvailable, rh.StartRestore))
 			vm.Get("/restores/{id}", rh.GetRestore)
-			mountLegacy(r, http.MethodGet, "/restores/{id}/stream", rh.StreamProgress)
 		}
 		if o.fileBackupExecutor != nil {
 			h := fileBackupHandler{executor: o.fileBackupExecutor}
@@ -144,10 +131,9 @@ func NewServer(cfg *config.Config, version string, opts ...ServerOption) *Server
 		Addr: cfg.ListenAddr(),
 		// otelhttp instruments the inbound API (server spans + traceparent
 		// extraction). Silent pass-through when OTel tracing is disabled.
-		Handler:      otelhttp.NewHandler(r, "vesta-agent"),
-		ReadTimeout:  30 * time.Second,
-		WriteTimeout: 0, // SSE requires no write timeout
-		IdleTimeout:  120 * time.Second,
+		Handler:     otelhttp.NewHandler(r, "vesta-agent"),
+		ReadTimeout: 30 * time.Second,
+		IdleTimeout: 120 * time.Second,
 	}
 
 	if o.tlsConfig != nil {
@@ -161,7 +147,6 @@ func NewServer(cfg *config.Config, version string, opts ...ServerOption) *Server
 type ServerOption func(*serverOptions)
 
 type serverOptions struct {
-	vmProvider           provider.VMProvider
 	vmAvailable          func() bool
 	backupExecutor       backup.ExecutorIface
 	restoreExecutor      restore.ExecutorIface
@@ -170,13 +155,6 @@ type serverOptions struct {
 	resourceMgr          *resources.Manager
 	tlsConfig            *tls.Config
 	activation           map[string]string
-}
-
-// WithVMProvider sets the VM provider for the server.
-func WithVMProvider(p provider.VMProvider) ServerOption {
-	return func(o *serverOptions) {
-		o.vmProvider = p
-	}
 }
 
 // WithVMAvailability gates new VM operations and reports readiness on mixed hosts.

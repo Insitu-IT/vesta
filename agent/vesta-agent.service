@@ -1,8 +1,7 @@
 [Unit]
-Description=Vesta KVM Backup Agent
+Description=Vesta Backup Agent
 Documentation=https://github.com/Insitu-IT/vesta
 After=network.target virtqemud.socket
-Wants=virtqemud.socket
 StartLimitIntervalSec=300
 StartLimitBurst=5
 
@@ -12,6 +11,8 @@ User=vesta-agent
 Group=vesta-agent
 UMask=0027
 WorkingDirectory=/opt/vesta-agent
+Environment=VESTA_WORKLOADS=auto
+Environment=TLS_JOURNAL_DIR=/var/lib/vesta/certs
 Environment=KEY_FILE_PATH=/var/lib/vesta/agent.key
 Environment=BACKUP_STORAGE_PATH=/var/lib/vesta/backups
 Environment=NATIVE_RESTORE_ROOT=/var/lib/vesta/restores
@@ -20,11 +21,11 @@ EnvironmentFile=/etc/vesta/agent.env
 NoNewPrivileges=true
 CapabilityBoundingSet=
 PrivateTmp=true
-ProtectHome=true
+ProtectHome=read-only
 MemoryMax=512M
 CPUQuota=50%
 TasksMax=100
-ExecStart=/opt/vesta-agent/vesta-agent --provider=libvirt
+ExecStart=/opt/vesta-agent/vesta-agent
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=30

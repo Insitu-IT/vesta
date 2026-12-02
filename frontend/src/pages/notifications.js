@@ -191,14 +191,14 @@ export class NotificationsPage {
     parseNotification(notif) {
         // Parse notification to extract structured info from title/type
         const type = notif.type || '';
-        const title = notif.title || '';
+        const title = (notif.title || '').replace(/^\[(?:Vesta|vnbui)\]\s*/i, '');
 
         let action = 'Notification';
         let status = '';
         let statusClass = '';
         let target = '';
 
-        // Parse [vnbui] Backup FAILED: monitor01 style titles
+        // Parse titles such as Backup FAILED: monitor01.
         if (title.includes('Backup FAILED')) {
             action = 'Backup';
             status = 'FAILED';
@@ -231,7 +231,7 @@ export class NotificationsPage {
             statusClass = 'offline';
         } else {
             // Fallback to title
-            action = title.replace(/^\[vnbui\]\s*/, '');
+            action = title;
         }
 
         return { action, status, statusClass, target };

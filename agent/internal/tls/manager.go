@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	certsDir          = "/var/lib/vnbui/certs"
+	certsDir          = "/var/lib/vesta/certs"
 	certFile          = "agent.crt"
 	keyFile           = "agent.key"
 	caFile            = "ca.crt"

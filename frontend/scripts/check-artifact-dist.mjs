@@ -28,7 +28,7 @@ export function checkArtifactFile(name, content, edition) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-    const edition = process.env.VNBUI_ARTIFACT_EDITION || 'community';
+    const edition = process.env.VESTA_ARTIFACT_EDITION || process.env.VNBUI_ARTIFACT_EDITION || 'community';
     const walk = directory => {
         for (const entry of readdirSync(directory, {withFileTypes: true})) {
             const name = path.join(directory, entry.name);

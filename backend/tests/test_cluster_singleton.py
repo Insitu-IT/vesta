@@ -168,7 +168,7 @@ class TheRightJobsAreGuarded(unittest.TestCase):
 
         `collect_gauge_metrics` populates this pod's Prometheus registry. Guarding it
         would leave the losing pod serving no
-        `vnbui_backup_last_success_age_seconds`, which is the staleness gauge the
+        `vesta_backup_last_success_age_seconds`, which is the staleness gauge the
         internal-DR recurrence detection depends on.
         """
         tree = ast.parse(open(os.path.join(BACKEND, "core", "metrics.py")).read())

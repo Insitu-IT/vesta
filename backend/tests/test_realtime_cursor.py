@@ -90,7 +90,7 @@ async def test_retention_overflow_restart_and_recovery_boundary(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_filtered_events_never_leak_and_legacy_utc(monkeypatch):
+async def test_cursor_filters_events_by_audience(monkeypatch):
     events = manager(monkeypatch)
     with TenantContext(ORG):
         cursor = events.get_event_page(user_id="alice", role="viewer")["next_cursor"]
@@ -101,17 +101,13 @@ async def test_filtered_events_never_leak_and_legacy_utc(monkeypatch):
         assert [e["type"] for e in page["items"]] == ["visible"] and not page[
             "has_more"
         ]
-        since = datetime.now(timezone(timedelta(hours=2))) - timedelta(seconds=10)
-        assert len(events.get_events_since(since, user_id="alice", role="viewer")) == 1
-        with pytest.raises(ValueError):
-            events.get_events_since(datetime.now())
         for invalid in ["bad", "e30", "W10", page["next_cursor"][:-3] + "abc"]:
             with pytest.raises(ValueError):
                 events.get_event_page(invalid, "alice", "viewer")
 
 
 @pytest.mark.asyncio
-async def test_http_contract_timestamp_policy_and_cursor(monkeypatch):
+async def test_http_updates_returns_only_cursor_pages(monkeypatch):
     events = manager(monkeypatch)
     monkeypatch.setattr(routes, "realtime", events)
     app = FastAPI()
@@ -125,7 +121,10 @@ async def test_http_contract_timestamp_policy_and_cursor(monkeypatch):
     response = schema["paths"]["/api/v1/updates"]["get"]["responses"]["200"]["content"][
         "application/json"
     ]["schema"]
-    assert len(response["anyOf"]) == 2
+    assert response == {"$ref": "#/components/schemas/RealtimePage"}
+    assert {
+        p["name"] for p in schema["paths"]["/api/v1/updates"]["get"]["parameters"]
+    } == {"contract", "cursor", "limit"}
     assert (
         schema["components"]["schemas"]["RealtimePage"]["properties"]["next_cursor"][
             "type"
@@ -143,7 +142,7 @@ async def test_http_contract_timestamp_policy_and_cursor(monkeypatch):
             for value in ["2026-11-08T12:00:00Z", "2026-11-08T14:00:00+02:00"]:
                 assert (
                     await client.get("/api/v1/updates", params={"since": value})
-                ).json() == []
+                ).status_code == 400
             page = (await client.get("/api/v1/updates?contract=2")).json()
             assert (
                 page["delivery"] == "best_effort" and page["retention_seconds"] == 300

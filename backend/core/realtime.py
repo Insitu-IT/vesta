@@ -14,7 +14,7 @@ import json
 import secrets
 import time
 import uuid
-from typing import Dict, Optional, List
+from typing import Optional
 from dataclasses import dataclass
 from collections import deque
 from core.task_lifetime import DispatchLifetime, owned_dispatch
@@ -168,50 +168,6 @@ class RealtimeManager:
             except Exception:
                 logger.error("Realtime listener failed")
 
-    def get_events_since(
-        self,
-        timestamp: Optional[datetime] = None,
-        user_id: Optional[str] = None,
-        limit: int = 100,
-        role: Optional[str] = None,
-    ) -> List[Dict]:
-        """
-        Get events since timestamp (for polling)
-        """
-        if self.dispatch_lifetime.closed:
-            raise RuntimeError("Dispatch admission is closed")
-        if (
-            self.dispatch_lifetime.loop is not None
-            and self.dispatch_lifetime.loop is not asyncio.get_running_loop()
-        ):
-            raise RuntimeError("Realtime polling requires its owning event loop")
-        # Clean expired events first
-        self._clean_expired_events()
-
-        # Filter events
-        from core.tenant_context import resolved_organization
-
-        org_id = resolved_organization()
-        events = [e for e in self.event_history if e.org_id == org_id]
-        events = [e for e in events if e.role is None or e.role == role]
-
-        if timestamp:
-            if timestamp.tzinfo is None or timestamp.utcoffset() is None:
-                raise ValueError("Timestamp requires a UTC offset")
-            timestamp = timestamp.astimezone(timezone.utc)
-            events = [e for e in events if self._utc(e.timestamp) > timestamp]
-
-        events = [e for e in events if e.user_id is None or e.user_id == user_id]
-
-        # Limit results
-        events = events[:limit]
-
-        # Convert to dict format
-        return [
-            {"type": e.type, "payload": e.payload, "timestamp": e.timestamp.isoformat()}
-            for e in events
-        ]
-
     @staticmethod
     def _utc(value):
         # Historical in-process events used naive UTC; all new events are aware.
@@ -251,8 +207,14 @@ class RealtimeManager:
         """
         from core.tenant_context import resolved_organization
 
-        # Keep the same lifetime/loop admission checks as legacy reads.
-        self.get_events_since(user_id=user_id, role=role, limit=1)
+        if self.dispatch_lifetime.closed:
+            raise RuntimeError("Dispatch admission is closed")
+        if (
+            self.dispatch_lifetime.loop is not None
+            and self.dispatch_lifetime.loop is not asyncio.get_running_loop()
+        ):
+            raise RuntimeError("Realtime polling requires its owning event loop")
+        self._clean_expired_events()
         org_id = resolved_organization()
         scope = hashlib.sha256(
             json.dumps(

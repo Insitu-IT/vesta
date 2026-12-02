@@ -114,7 +114,7 @@
       {
         "id": "native-agent-and-restore-binaries",
         "supplier": "S2",
-        "origin": "Release native RPM including statically linked Go modules and dynamically linked library references",
+        "origin": "Unified Vesta agent and standalone recovery RPM including Go modules and runtime-loaded optional libvirt support",
         "integrity": "Exact RPM sha256, rpm -qpl/-qpR, ELF NEEDED/static readelf and go version -m evidence",
         "notices": "RPM %license LICENSE and third-party-notices; inspect exact payload",
         "source_fulfilment": "Retain release Go/toolchain/module provenance and applicable full notices; assess native linkage obligations from actual RPM",
@@ -127,42 +127,14 @@
       {
         "id": "native-host-prerequisites",
         "supplier": "customer",
-        "origin": "Customer-approved OS/vendor repositories: libvirt-daemon >=11.10.0, libvirt-daemon-driver-qemu >=11.10.0, python3-libvirt >=11.10.0, qemu-img >=10.1.0, acl, polkit, systemd, python3, util-linux, shadow-utils",
-        "integrity": "RPM dependency transaction plus actual host inventory/linkage acceptance",
+        "origin": "Host distribution supplies systemd, Python 3, ACLs, util-linux and shadow-utils. VM protection additionally uses the qualified libvirt/QEMU runtime, driver, Python bindings, qemu-img and host permissions.",
+        "integrity": "RPM installation on EL9 and EL10, ELF linkage inspection, and workload checks against the installed host services",
         "notices": "Customer/vendor notices for genuinely external host packages",
         "source_fulfilment": "Customer/vendor source route; linked combination rights remain subject to actual RPM inspection",
         "responsibility": {
           "install": "Customer installs prerequisites; RPM does not vendor these packages",
           "update": "Customer patches supported host versions",
           "support": "Customer host/libvirt/QEMU operations; S2 native agent integration"
-        }
-      }
-    ],
-    "files-rpm": [
-      {
-        "id": "file-agent-and-restore-binaries",
-        "supplier": "S2",
-        "origin": "Vesta files-only RPM and statically linked Go components",
-        "integrity": "RPM SHA-256, payload file hashes, ELF dynamic-section and Go build evidence",
-        "notices": "RPM LICENSE, NOTICE and the packaged notices for both binaries",
-        "source_fulfilment": "Retain the release Go toolchain source and exact module source with the RPM-specific inventory",
-        "responsibility": {
-          "install": "Customer installs the reviewed EL9 or EL10 package",
-          "update": "S2 prepares the RPM and customer schedules the update",
-          "support": "S2 supports the file agent and restore software"
-        }
-      },
-      {
-        "id": "file-agent-host-prerequisites",
-        "supplier": "customer",
-        "origin": "Customer-approved EL9 or EL10 repositories provide systemd, shadow-utils and their dependencies",
-        "integrity": "Clean installation from the approved distribution and package-owned configuration and service verification",
-        "notices": "Customer/vendor notices for external host dependencies",
-        "source_fulfilment": "Customer/vendor source route",
-        "responsibility": {
-          "install": "Customer installs operating-system prerequisites and configures the agent",
-          "update": "Customer updates the operating system",
-          "support": "Customer operates the host, recovery keys and storage"
         }
       }
     ]

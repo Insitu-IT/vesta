@@ -112,7 +112,7 @@ def test_renderer_mounts_local_public_trust_only_in_backend_without_egress(
     )
     assert mount == {
         "name": "license-keys",
-        "mountPath": "/etc/vnbui/license-keys.json",
+        "mountPath": "/etc/vesta/license-keys.json",
         "readOnly": True,
         "subPath": "license-keys.json",
     }
@@ -145,3 +145,26 @@ def test_trust_rotation_is_explicit_mutable_configuration_with_input_tracking():
     )
     inputs = load("reconcile_inputs").source_refs(deployment)
     assert any(new["licensing"]["config_map"] in str(reference) for reference in inputs)
+
+
+def test_existing_operator_trust_mount_and_explicit_selection(monkeypatch):
+    import config
+
+    old = "/etc/vnbui/license-keys.json"
+    current = "/etc/vesta/license-keys.json"
+    monkeypatch.delenv("LICENSE_KEYS_FILE", raising=False)
+
+    def missing(_):
+        raise FileNotFoundError
+
+    def inaccessible(_):
+        raise PermissionError
+
+    monkeypatch.setattr(config, "lstat", missing)
+    assert config.Settings(_env_file=None).license_keys_file == current
+    monkeypatch.setattr(config, "lstat", lambda _: object())
+    assert config.Settings(_env_file=None).license_keys_file == old
+    monkeypatch.setattr(config, "lstat", inaccessible)
+    assert config.Settings(_env_file=None).license_keys_file == old
+    monkeypatch.setenv("LICENSE_KEYS_FILE", "/site/trust.json")
+    assert config.Settings(_env_file=None).license_keys_file == "/site/trust.json"

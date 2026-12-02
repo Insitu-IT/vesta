@@ -51,7 +51,7 @@ class PKIManager:
         self.ca_key = serialization.load_pem_private_key(ca_key_pem, password=None)
 
     @classmethod
-    def initialize_ca(cls, cn: str = "vnbui-ca", validity_days: int = 3650) -> tuple:
+    def initialize_ca(cls, cn: str = "vesta-ca", validity_days: int = 3650) -> tuple:
         """Generate self-signed CA key+cert.
 
         Returns:
@@ -62,7 +62,7 @@ class PKIManager:
         subject = issuer = x509.Name(
             [
                 x509.NameAttribute(NameOID.COMMON_NAME, cn),
-                x509.NameAttribute(NameOID.ORGANIZATION_NAME, "vnbui"),
+                x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Vesta"),
             ]
         )
 
@@ -116,7 +116,7 @@ class PKIManager:
         subject = x509.Name(
             [
                 x509.NameAttribute(NameOID.COMMON_NAME, hostname),
-                x509.NameAttribute(NameOID.ORGANIZATION_NAME, "vnbui-agent"),
+                x509.NameAttribute(NameOID.ORGANIZATION_NAME, "vesta-agent"),
             ]
         )
 
@@ -188,7 +188,7 @@ class PKIManager:
         }
 
     def issue_backend_cert(
-        self, cn: str = "vnbui-backend", validity_days: int = 365
+        self, cn: str = "vesta-backend", validity_days: int = 365
     ) -> dict:
         """Issue orchestrator client cert for backend->agent mTLS."""
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -196,7 +196,7 @@ class PKIManager:
         subject = x509.Name(
             [
                 x509.NameAttribute(NameOID.COMMON_NAME, cn),
-                x509.NameAttribute(NameOID.ORGANIZATION_NAME, "vnbui-backend"),
+                x509.NameAttribute(NameOID.ORGANIZATION_NAME, "vesta-backend"),
             ]
         )
 
@@ -284,7 +284,7 @@ class PKIManager:
                 x509.Name(
                     [
                         x509.NameAttribute(NameOID.COMMON_NAME, expected_common_name),
-                        x509.NameAttribute(NameOID.ORGANIZATION_NAME, "vnbui-agent"),
+                        x509.NameAttribute(NameOID.ORGANIZATION_NAME, "vesta-agent"),
                     ]
                 )
             )

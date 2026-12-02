@@ -16,6 +16,28 @@ import (
 	"vnbui/agent/internal/models"
 )
 
+// Ownership keys are part of the cross-release custody contract.
+const ownershipDomain = "vnbui.insitu/"
+
+func OwnershipAnnotations(fields map[string]string) map[string]string {
+	annotations := make(map[string]string, len(fields))
+	for field, value := range fields {
+		annotations[ownershipDomain+field] = value
+	}
+	return annotations
+}
+
+func MatchesOwnershipAnnotations(obj *unstructured.Unstructured, expected map[string]string) bool {
+	annotations := obj.GetAnnotations()
+	for field, want := range expected {
+		value, found := annotations[ownershipDomain+field]
+		if _, alternate := annotations["vesta.insitu/"+field]; !found || value != want || alternate {
+			return false
+		}
+	}
+	return true
+}
+
 var apiVersionName = regexp.MustCompile(`^v[0-9]+((alpha|beta)[0-9]+)?$`)
 
 func observedTracker(ctx context.Context, client dynamic.Interface, prefix string, vm models.VMInfo) map[string]string {
@@ -37,7 +59,7 @@ func observedTracker(ctx context.Context, client dynamic.Interface, prefix strin
 	kind, _, _ := unstructured.NestedString(obj.Object, "spec", "source", "kind")
 	if obj.GetName() != name || obj.GetNamespace() != vm.Namespace || obj.GetDeletionTimestamp() != nil ||
 		obj.GetUID() == "" || group != "kubevirt.io" || kind != "VirtualMachine" ||
-		source != vm.Name || obj.GetAnnotations()["vnbui.insitu/vm-uid"] != vm.VMUID {
+		source != vm.Name || !MatchesOwnershipAnnotations(obj, map[string]string{"vm-uid": vm.VMUID}) {
 		evidence["state"] = "source_mismatch"
 		return evidence
 	}

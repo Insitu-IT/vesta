@@ -1,36 +1,8 @@
-"""The retired unsigned catalog endpoints leave storage and catalog untouched."""
+"""Historical unsigned catalog entries retain reads without granting write authority."""
 
 from types import SimpleNamespace
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 import pytest
-
-from database import get_db
-from deps import get_current_user
-from routers.s3_import import router
-
-
-@pytest.mark.parametrize("role,expected", [("admin", 410), ("viewer", 403)])
-def test_unsigned_catalog_retirement_has_no_io(monkeypatch, role, expected):
-    app = FastAPI()
-    app.include_router(router)
-    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(role=role)
-
-    def forbidden(*args, **kwargs):
-        pytest.fail("retired catalog endpoint reached a storage or write dependency")
-
-    app.dependency_overrides[get_db] = forbidden
-    monkeypatch.setattr(
-        "core.settings_service.SettingsService.get_s3_config", forbidden
-    )
-    monkeypatch.setattr("boto3.client", forbidden)
-    with TestClient(app) as client:
-        response = client.post("/api/v1/s3/import")
-    assert response.status_code == expected
-    if role == "admin":
-        assert response.json()["detail"]["code"] == "unsigned_s3_import_retired"
-        assert "Recover from S3" in response.json()["detail"]["message"]
 
 
 def test_unverified_rows_cannot_supply_restore_a_delete_plan_or_parentage(

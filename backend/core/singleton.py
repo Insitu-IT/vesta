@@ -19,7 +19,7 @@ obvious remedy (gate the scheduler to one replica) breaks the second column:
     PER-POD     collect_gauge_metrics      each pod MUST populate its own Prometheus
                                            registry; scoping it to one pod blanks the
                                            other's /metrics, including the
-                                           vnbui_backup_last_success_age_seconds
+                                           vesta_backup_last_success_age_seconds
                                            staleness gauge the internal-DR work relies
                                            on for recurrence detection.
 

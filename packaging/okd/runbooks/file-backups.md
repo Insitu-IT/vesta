@@ -14,7 +14,7 @@ The command saves the private identity in that file and prints the public recipi
 
 ## Connect the host
 
-1. Install the Enterprise Linux 9 or 10 RPM from [GitHub Releases](https://github.com/Insitu-IT/vesta/releases/latest). Choose `vesta-agent-files` for a file-only server, or `vesta-agent` for a libvirt host. Both install the same service and recovery command. On an enrolled libvirt host, keep its identity and add `VESTA_WORKLOADS=vm,files` to its agent environment.
+1. Install the `vesta-agent` RPM for the host’s Enterprise Linux major version. The same package protects directories on file servers and can also protect VMs on a compatible libvirt host. An enrolled host can reuse its agent identity. [GitHub Releases](https://github.com/Insitu-IT/vesta/releases/latest)
 2. Follow the [agent enrollment guide](first-configuration.md#5-enroll-the-agent-and-select-the-scope) to configure the Vesta API URL, agent credentials and mutual TLS. Copy the packaged `file-backups.json.example` to `/etc/vesta/file-backups.json`. Set its ownership so the service can read it and restrict access to the administrator and service account.
 3. In that file, give each directory a short name, an absolute root and its public recipient. Set the HTTPS S3 endpoint, bucket, region, dedicated prefix and scoped upload credential. Enable versioning on the bucket. The agent needs permission to check versioning, conditionally create an object, inspect the object it wrote and abort an incomplete multipart upload. [Package configuration](../../rpm/README.files.md)
 4. Give the service account read access to the directory. Start or restart `vesta-agent`. Its next heartbeat advertises the named sets. The console shows the name, host, destination and recipient fingerprint. The host keeps the local paths and storage credentials.
@@ -23,7 +23,7 @@ For a database, write a completed database-native dump into the directory. For f
 
 ## Run it and check the result
 
-Open **Backups → File backups**, pick the host and file set, check the destination, and choose **Run now**. The row shows the result or a reason the job stopped. Expand **Archive details** on a completed run to see its S3 location, object version and SHA-256. Save this receipt with your recovery records when you need to verify the exact point later.
+Open **Backups**, use **Run a file backup** to pick the host and file set, check the destination, and choose **Run now**. To follow a run in the shared backup history, choose **Files** under **Backup kind**. Filter by status or search for the host or file set. Use **Older** to reach previous runs. Open the row’s **Details** to see any error or the completed archive’s S3 location, object version and SHA-256. Save this receipt with your recovery records when you need to verify the exact point later.
 
 In **Schedules → File backup schedules**, an administrator can name a schedule, select a set and enter a UTC cron expression. For example, `0 2 * * *` runs at 02:00 UTC each day. The schedule shows its next run and last success. Pausing or removing it leaves completed archives in S3. Set the retention and version-expiry policy on your bucket. If storage loses an upload response, the agent holds the staged encrypted bytes while it confirms the exact object version. Keep its journal and staging directory. Restore access to the original endpoint, region, bucket and prefix if they have changed.
 
@@ -31,7 +31,7 @@ In **Schedules → File backup schedules**, an administrator can name a schedule
 
 Download the signed recovery executable. `vesta-restore --version` identifies its release and `vesta-restore --file-archive-format` identifies its file format. File recovery works on Linux amd64 with the recovery identity, a local encrypted archive or HTTPS access to S3, and a new output directory under a parent you control. It runs independently of the Vesta API and hypervisor.
 
-Use the receipt's S3 URI, or use your S3 browser to find a backup by set name and object creation time under `<host-prefix>/managed-files/<set-name>/`. Save the bucket, prefix and a working read-only credential with your recovery identity. Supply read-only access in the private `s3.json` described in the [recovery reference](../../../agent/cmd/vnbui-restore/README.md#vm-chain-inputs). To list an archive:
+Use the receipt's S3 URI, or use your S3 browser to find a backup by set name and object creation time under `<host-prefix>/managed-files/<set-name>/`. Save the bucket, prefix and a working read-only credential with your recovery identity. Supply read-only access in the private `s3.json` described in the [recovery reference](standalone-recovery.md#vm-chain-inputs). To list an archive:
 
 ```sh
 vesta-restore files list --archive "$ARCHIVE_URI" --s3-config ./s3.json --identity ./exports-recovery.key

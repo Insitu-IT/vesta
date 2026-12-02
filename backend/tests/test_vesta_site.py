@@ -13,6 +13,17 @@ import pytest
 from backend.tests.test_portable_kit import kit, oci_fixture
 
 
+def test_checkout_launcher_help_without_an_extracted_kit():
+    launcher = Path(__file__).resolve().parents[2] / "packaging/okd/vesta"
+    env = os.environ.copy()
+    env.pop("PYTHONPATH", None)
+    process = subprocess.run(
+        [launcher, "--help"], env=env, capture_output=True, text=True
+    )
+    assert process.returncode == 0, process.stderr
+    assert "preflight" in process.stdout
+
+
 @pytest.fixture(params=["full", "customer-postgresql"])
 def release(request, tmp_path):
     image_kit = tmp_path / "oci"
@@ -29,6 +40,12 @@ def release(request, tmp_path):
     )
     root = tmp_path / "release"
     kit.assemble_release(image_kit, root, "0" * 40)
+    metadata = kit.verify(root)["metadata"]
+    metadata["runtime_version"] = (
+        (Path(__file__).resolve().parents[2] / ".release-version").read_text().strip()
+    )
+    (root / "manifest.json").unlink()
+    kit.finish(root, "release", metadata)
     return root, request.param
 
 
@@ -57,9 +74,12 @@ def fill_manifest(path):
 def test_stock_kit_launcher_and_explicit_manifest(release, tmp_path):
     root, profile = release
     manifest = kit.verify(root)
-    assert {"vesta", "install/vesta_site.py", "runbooks/site-manifest.md"} <= set(
-        manifest["files"]
-    )
+    assert {
+        "vesta",
+        "install/vesta_site.py",
+        "install/vesta_password_policy.py",
+        "runbooks/site-manifest.md",
+    } <= set(manifest["files"])
     assert os.access(root / "vesta", os.X_OK)
     assert run(root, "--help").returncode == 0
     assert run(root, "init").returncode == 0
@@ -96,11 +116,31 @@ def test_new_kit_verifier_reads_previous_profiled_release(release):
     (root / "manifest.json").unlink()
     metadata.pop("site_launcher")
     metadata.pop("vm_preflight")
+    metadata.pop("bootstrap_password_preflight")
+    (root / "install" / kit.PASSWORD_POLICY_ASSET).unlink()
     (root / "install" / kit.VM_PREFLIGHT_ASSET).unlink()
     kit.finish(root, "release", metadata)
     verified = kit.verify(root)
     assert verified["metadata"]["delivery_profile"] == metadata["delivery_profile"]
     assert "site_launcher" not in verified["metadata"]
+
+
+def test_new_kit_verifier_reads_a_launcher_before_password_preflight(release):
+    root, _ = release
+    metadata = kit.verify(root)["metadata"]
+    assert metadata["site_launcher"] == 1
+    (root / "install" / kit.PASSWORD_POLICY_ASSET).unlink()
+    (root / "manifest.json").unlink()
+    kit.finish(root, "release", metadata)
+    with pytest.raises(
+        ValueError, match="Missing or unknown bootstrap password preflight"
+    ):
+        kit.verify(root)
+
+    metadata.pop("bootstrap_password_preflight")
+    (root / "manifest.json").unlink()
+    kit.finish(root, "release", metadata)
+    assert kit.verify(root)["metadata"]["site_launcher"] == 1
 
 
 FAKE_OC = r"""
@@ -155,6 +195,8 @@ elif args[3] == "secret":
         "password tls.crt tls.key ca.crt POSTGRES_PASSWORD OWNER_PASSWORD RUNTIME_PASSWORD"
     ).split()
     data = {key: base64.b64encode(b"fixture-only").decode() for key in keys}
+    password = os.environ.get("FIXTURE_ADMIN_PASSWORD", "Fixture1!Password")
+    data["password"] = base64.b64encode(password.encode("utf-8")).decode()
     mode = os.environ.get("FIXTURE_PG_MODE", "verify-full")
     url = "postgresql://user:dummy-value@db.test/vesta?sslmode=" + mode
     data["DATABASE_URL"] = base64.b64encode(url.encode()).decode()
@@ -221,6 +263,25 @@ def test_packaged_check_renders_real_targets_and_refuses_collisions(release, tmp
     refused = run(root, "check", env={**env, "FIXTURE_PG_MODE": "disable"})
     assert refused.returncode == 2
     assert "verified TLS" in refused.stderr and "dummy-value" not in refused.stderr
+
+    log.unlink()
+    for action, password, expected in (
+        ("check", "private-fixture-password", "one uppercase letter"),
+        ("install", "Aa1!" + "ש" * 34 + "z", "at most 72 bytes in UTF-8"),
+        ("check", "\r\n", "at least 8 characters"),
+    ):
+        refused = run(root, action, env={**env, "FIXTURE_ADMIN_PASSWORD": password})
+        assert refused.returncode == 2
+        assert "Initial admin Secret" in refused.stderr and expected in refused.stderr
+        if password.strip():
+            assert password not in refused.stdout + refused.stderr
+        assert "Traceback" not in refused.stderr
+    assert all(json.loads(line)[0] != "create" for line in log.read_text().splitlines())
+
+    accepted = run(
+        root, "check", env={**env, "FIXTURE_ADMIN_PASSWORD": "Aa1!" + "ש" * 34 + "\r\n"}
+    )
+    assert accepted.returncode == 0, accepted.stderr
 
 
 INSTALL_HTTPS_FIXTURE = r"""
@@ -1026,7 +1087,17 @@ else:
     [
         ("6.1.0", "backup_admission_pause", False, ["upgrade", "api", "agent"]),
         ("6.1.1", "backup_admission_pause", False, ["upgrade", "api", "agent"]),
-        ("6.2.0", "managed_file_backups", False, []),
+        ("6.2.0", "managed_file_backups", False, ["api"]),
+        ("6.3.0", "managed_file_backups", False, ["api"]),
+        (
+            (Path(__file__).resolve().parents[2] / ".release-version")
+            .read_text()
+            .strip(),
+            "managed_file_backups",
+            False,
+            [],
+        ),
+        ("99.0.0", "managed_file_backups", False, None),
         ("6.1.0", "operator_requests", False, None),
         ("6.0.0", "backup_admission_pause", False, None),
         ("6.1.1", "backup_admission_pause", True, None),
@@ -1082,7 +1153,7 @@ def test_observed_upgrade_prepares_only_reviewed_stages(
         }
         assert stat.S_IMODE(output.stat().st_mode) == 0o700
         assert stat.S_IMODE((output / "upgrade-plan.json").stat().st_mode) == 0o600
-        if expected:
+        if "upgrade" in expected:
             stage = "\n".join(
                 path.read_text()
                 for path in (output / "upgrade").rglob("*")
@@ -1090,7 +1161,7 @@ def test_observed_upgrade_prepares_only_reviewed_stages(
             )
             assert "--upgrade-managed-files" in stage and "--installation-id" in stage
             assert installation in stage and "--fresh" not in stage
-        else:
+        elif not expected:
             assert plan["status"] == "already_current"
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     assert all(call[0] in ("-n", "--request-timeout=45s") for call in calls)

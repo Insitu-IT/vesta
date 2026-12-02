@@ -12,6 +12,9 @@ sys.dont_write_bytecode = True
 from render import IMAGE, NAME, obj, kube_name, resource_prefix, validate as validate_site  # noqa: E402
 
 
+LEGACY_BOOTSTRAP_ROLES = {"postgres", "vnbui_bootstrap"}
+
+
 def validate(config):
     if not isinstance(config, dict) or set(config) != {
         "image",
@@ -33,7 +36,7 @@ def validate(config):
     if (
         not isinstance(config["owner_role"], str)
         or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", config["owner_role"])
-        or config["owner_role"] in {"postgres", "vnbui_bootstrap"}
+        or config["owner_role"] in LEGACY_BOOTSTRAP_ROLES
     ):
         raise ValueError("Explicit non-bootstrap owner role required")
     if not isinstance(config["size"], str) or not re.fullmatch(
@@ -61,7 +64,10 @@ def render(site, config):
     if site.get("delivery_profile") == "customer-postgresql":
         raise ValueError("customer-postgresql requires a prepared customer database; bundled database rendering is disabled")
     validate(config)
-    if site["runtime_role"] in {config["owner_role"], "postgres", "vnbui_bootstrap"}:
+    bootstrap_role = f"{resource_prefix(site)}_bootstrap"
+    if config["owner_role"] == bootstrap_role or site["runtime_role"] in (
+        LEGACY_BOOTSTRAP_ROLES | {bootstrap_role, config["owner_role"]}
+    ):
         raise ValueError("Runtime, owner and bootstrap roles must be distinct")
     if {config["bootstrap_secret"], config["tls_secret"]} & set(
         site["secrets"].values()
@@ -126,7 +132,7 @@ def render(site, config):
         )
     ]
     env = {
-        "POSTGRES_USER": "vnbui_bootstrap",
+        "POSTGRES_USER": bootstrap_role,
         "POSTGRES_DB": "postgres",
         "POSTGRES_PASSWORD_FILE": "/bootstrap/POSTGRES_PASSWORD",
         "POSTGRES_INITDB_ARGS": "--auth-host=scram-sha-256 --auth-local=trust",
@@ -171,7 +177,7 @@ def render(site, config):
                     "-h",
                     "127.0.0.1",
                     "-U",
-                    "vnbui_bootstrap",
+                    env["POSTGRES_USER"],
                     "-d",
                     "postgres",
                 ]

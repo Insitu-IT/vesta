@@ -4,8 +4,16 @@ from core.admin_credentials import (
     recover_missing_admin,
     reset_existing_admin,
 )
+from core.settings_reader import invalidate_cache
 from deps import verify_password
-from models import Base, Organization, OrganizationDefault, SystemEvent, User
+from models import (
+    Base,
+    Organization,
+    OrganizationDefault,
+    SystemEvent,
+    SystemSettings,
+    User,
+)
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -165,3 +173,23 @@ def test_recover_access_refuses_to_promote_operator(db, tmp_path):
 
     with pytest.raises(RuntimeError, match="not a disabled local admin"):
         recover_missing_admin(db, "operator", password_file(tmp_path))
+
+
+def test_bootstrap_and_reset_keep_persisted_password_policy(db, tmp_path):
+    db.add_all(
+        SystemSettings(category="security", key=key, value=value, value_type=kind)
+        for key, value, kind in [
+            ("password_min_length", "4", "integer"),
+            ("require_password_complexity", "false", "boolean"),
+        ]
+    )
+    db.commit()
+    invalidate_cache()
+    try:
+        assert ensure_initial_admin(
+            db, "managed-admin", password_file(tmp_path, "weak")
+        )
+        reset_existing_admin(db, "managed-admin", password_file(tmp_path, "changed"))
+        assert verify_password("changed", db.query(User).one().password_hash)
+    finally:
+        invalidate_cache()

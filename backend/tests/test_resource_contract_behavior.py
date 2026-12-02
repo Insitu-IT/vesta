@@ -14,7 +14,7 @@ from uuid import uuid4
 import jsonschema
 import pytest
 from ci.openapi_validation import contract_format_checker
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.encoders import jsonable_encoder
 
 from core.settings_service import SettingsService
@@ -288,35 +288,6 @@ def test_resume_handler_actual_worker_transport_fakes(
     assert response.headers["Cache-Control"] == "no-store"
 
 
-def test_retry_upload_has_no_success_and_never_schedules(
-    schema, db_session, actor, inventory, monkeypatch
-):
-    from core import upload_retry
-
-    _, vm = inventory
-    row = backup_row(db_session, vm)
-    monkeypatch.setattr(
-        upload_retry, "record_retry_hold", lambda *a: "producer_reconciliation_required"
-    )
-    tasks = BackgroundTasks()
-    with pytest.raises(HTTPException) as exc:
-        backups.retry_upload(row.id, tasks, db_session, actor)
-    assert exc.value.status_code == 423 and not tasks.tasks
-    validate(
-        schema,
-        "/backups/{backup_id}/retry-upload",
-        "post",
-        {"detail": exc.value.detail},
-        423,
-    )
-    assert not any(
-        status.startswith("2")
-        for status in schema["paths"]["/api/v1/backups/{backup_id}/retry-upload"][
-            "post"
-        ]["responses"]
-    )
-
-
 def test_bulk_mixed_deleted_held_missing_provider_failure_and_tags(
     schema, db_session, actor, inventory, monkeypatch
 ):
@@ -492,11 +463,3 @@ def test_verification_cancel_terminal_race_omits_type(
     )
     validate(schema, "/backups/{backup_id}/verify", "post", result, 202)
     assert result["verification_type"] == verification.scrub.TYPE and len(notified) == 1
-
-
-def test_retired_s3_family_declares_no_success_responses(schema):
-    result = schema["paths"]["/api/v1/s3/import"]["post"]
-    assert result["deprecated"] is True
-    assert "410" in result["responses"]
-    assert not any(code.startswith("2") for code in result["responses"])
-    assert "200" in schema["paths"]["/api/v1/s3/discover"]["get"]["responses"]

@@ -13,6 +13,8 @@ from core.task_lifetime import DispatchLifetime, owned_dispatch
 
 logger = logging.getLogger(__name__)
 
+PUBLIC_SUBPROTOCOLS = ("vesta", "vnbui")
+
 
 class WebSocketManager:
     """Manages WebSocket connections and broadcasting"""
@@ -155,7 +157,7 @@ class WebSocketManager:
             return False
 
         # Only the public protocol may be selected, never a credential offer.
-        if subprotocol not in (None, "vnbui"):
+        if subprotocol is not None and subprotocol not in PUBLIC_SUBPROTOCOLS:
             raise ValueError("Unsupported public WebSocket protocol")
 
         # Claim before accept so shutdown owns even an interrupted handshake.

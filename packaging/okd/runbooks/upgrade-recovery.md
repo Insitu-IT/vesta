@@ -29,11 +29,11 @@ Run `./vesta status`. Sign in at your usual address and check the catalog, recov
 
 ## If the rollout is interrupted
 
-Keep new work paused. Inspect the rollout and [collect diagnostics](operations.md). For the same-schema update, with producers settled and custody intact, reapply the previous accepted agent and application targets from your recovery set. Check readiness, identity and catalog access before restoring the original schedule. If the database or retained backup formats changed, use a coordinated recovery of the database, configuration, keys and journals.
+Keep new work paused. Inspect the rollout and [collect diagnostics](operations.md). For a same-schema rollback to 6.3, first let any KubeVirt backup or restore started on the newer release finish and settle its worker or scratch probe. The previous agent expects its original worker commands for active jobs. Keep the newer agent in service to settle those operations. If an operation remains held or uncertain, preserve its original journal and ownership records and resolve it before rolling back. Once work has settled, reapply the previous accepted agent and application targets from your recovery set. Check readiness, identity and catalog access before restoring the original schedule. If the database or retained backup formats changed, use a coordinated recovery of the database, configuration, keys and journals.
 
-## Upgrade 6.1.0 or 6.1.1 to 6.2.0
+## Upgrade from the 6.1 schema
 
-Both source releases use schema `backup_admission_pause`. Keep the API running during this step. Use the same manifest, cluster context and on-site registry as the installed site.
+The 6.1 releases use schema `backup_admission_pause`. Their upgrade adds the managed file catalog. Later releases with that catalog follow the same-schema path above. Keep the API running while preparing the plan and use the installed site’s manifest and cluster context.
 
 ```sh
 ./vesta verify
@@ -49,7 +49,7 @@ Skip image import when your registry already holds the exact digests in the plan
 3. Apply `/private/vesta/update/upgrade` using `oc --context CONTEXT apply -k` or its GitOps equivalent. Wait for the `<resource-prefix>-upgrade-managed-files` Job to complete. A repeated migration requires the same database identity and verifies the target schema and runtime grants.
 4. Apply the API target and wait for API and console readiness. Apply the KubeVirt agent target or update native packages with the matching release. Preserve agent keys and journals. Run `./vesta status`, then confirm the catalog, recovery keys, authenticated heartbeats and a disposable restore. Restore the saved admission, schedule and cleanup settings only after acceptance.
 
-Keep writers stopped if the schema step or rollout fails. Retain the Job logs, accepted manifests and producer journals. The 6.2.0 `rollback-schema` render stage uses the same owner Secret and can return to `backup_admission_pause` only before managed file history, unverified legacy S3 quarantine or signed recovery publication custody exists. Render it separately using the accepted installer configuration and the `upgrade_installation_id` from the observed plan, then review it before applying. When either table has history, retain the 6.2.0 database and archives and follow the coordinated recovery steps below. Confirm the original release, database and settings before restoring its deployment or resuming work.
+Keep writers stopped if the schema step or rollout fails. Retain the Job logs, accepted manifests and producer journals. The `rollback-schema` render stage uses the same owner Secret and can return to `backup_admission_pause` only before managed file history, unverified legacy S3 quarantine or signed recovery publication custody exists. Render it separately using the accepted installer configuration and the `upgrade_installation_id` from the observed plan, then review it before applying. When either table has history, retain the upgraded database and archives and follow the coordinated recovery steps below. Confirm the original release, database and settings before restoring its deployment or resuming work.
 
 ## Before a schema-changing upgrade or recovery
 

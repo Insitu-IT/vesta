@@ -20,7 +20,7 @@ Choose a recovery point, review its source and date, and select a compatible fre
 
 ## Use a standalone workstation
 
-Download the signed `vesta-restore-linux-amd64` executable from [GitHub Releases](https://github.com/Insitu-IT/vesta/releases/latest). Use a trusted Linux workstation and a new output directory. Put read-only S3 connection details in a private `s3.json`. The [recovery reference](../../../agent/cmd/vnbui-restore/README.md#vm-chain-inputs) describes its fields.
+Download the signed `vesta-restore-linux-amd64` executable from [GitHub Releases](https://github.com/Insitu-IT/vesta/releases/latest). Use a trusted Linux workstation and a new output directory. Put read-only S3 connection details in a private `s3.json`. The [recovery reference](standalone-recovery.md#vm-chain-inputs) describes its fields.
 
 List VM recovery points using the trust in your KEK export:
 
@@ -35,7 +35,7 @@ vesta-restore s3 restore --s3-config ./s3.json --backup "$BACKUP_ID" \
   --kek-export ./vm-keys.export --output ./recovered-disks
 ```
 
-For an unencrypted VM, use `--trust ./recovery-trust.json` to verify the source. A native libvirt disk chain also requires the native restore tools described in the [recovery reference](../../../agent/cmd/vnbui-restore/README.md#native-libvirt-bundles). The standalone command writes disks into a fresh location. It leaves the choice of where and when to boot them to you.
+For an unencrypted VM, use `--trust ./recovery-trust.json` to verify the source. A native libvirt disk chain also requires the native restore tools described in the [recovery reference](standalone-recovery.md#native-libvirt-bundles). The standalone command writes disks into a fresh location. It leaves the choice of where and when to boot them to you.
 
 For a Linux file set, use its host prefix to find its recovery points, then use the private age identity to select or extract the files. [Restore a file backup](file-backups.md#recover-a-file-on-a-clean-workstation)
 

@@ -143,7 +143,7 @@ def get_restore_bundle(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_operator_or_admin),
 ):
-    """Export accepted chain metadata for vnbui-restore; no keys or credentials."""
+    """Export accepted chain metadata for standalone recovery. No keys or credentials are included."""
     from core.storage_restore import build_restore_bundle
     from core.s3_ownership import StorageOwnershipError
 
@@ -325,20 +325,6 @@ def list_backups(
         "limit": limit,
         "has_more": (skip + limit) < total,
     }
-
-
-@router.post("/backups/{backup_id}/retry-upload")
-def retry_upload(
-    backup_id: str,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_operator_or_admin),
-):
-    """Attribute manual retry without converting uncertainty to send authority."""
-    from core.upload_retry import record_retry_hold
-
-    reason = record_retry_hold(db, backup_id, current_user.org_id, current_user.id)
-    raise HTTPException(423, detail={"status": "held", "reason": reason})
 
 
 @router.post(

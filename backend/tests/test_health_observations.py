@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from database import get_db
 from deps import get_current_user, iso_utc
 from models import BackupQueue, Organization, OrganizationDefault
-from routers import health, stats
+from routers import health
 from routers.dashboard import get_dashboard_summary
 from .conftest import make_agent, make_backup, make_vm
 
@@ -90,13 +90,10 @@ def test_storage_uses_fresh_complete_agent_measurements_only(db_session):
     assert degraded["storage"]["observed_at"] == iso_utc(oldest)
 
 
-def test_health_metrics_and_stats_keep_tenant_and_time_boundaries(
-    db_session, monkeypatch
-):
+def test_health_and_dashboard_keep_tenant_and_time_boundaries(db_session, monkeypatch):
     db = db_session
     app = FastAPI()
     app.include_router(health.router)
-    app.include_router(stats.router)
     user = org_user(db)
     now = datetime.utcnow()
     agent = make_agent(db, last_heartbeat=now, metrics=metrics(now))
@@ -132,7 +129,6 @@ def test_health_metrics_and_stats_keep_tenant_and_time_boundaries(
     monkeypatch.setattr(health.SettingsService, "get_s3_config", unexpected_probe)
     with TestClient(app) as client:
         assert client.get("/api/v1/health?include=metrics").status_code == 401
-        assert client.get("/api/v1/stats").status_code == 401
         app.dependency_overrides[get_current_user] = lambda: user
         response = client.get("/api/v1/health?include=metrics,storage,api")
         assert response.status_code == 200
@@ -150,12 +146,6 @@ def test_health_metrics_and_stats_keep_tenant_and_time_boundaries(
         assert observed["storage"]["agents_total"] == 1
         assert observed["api"]["scope"] == "process_liveness"
         assert observed["api"]["observed_at"] == observed["timestamp"]
-        lifetime = client.get("/api/v1/stats").json()
-    assert lifetime == {
-        "vms": {"total": 1},
-        "backups": {"total": 4, "running": 1, "completed": 2, "failed": 1},
-        "storage": {"total_bytes": 1024, "total_gb": 0.0},
-    }
     daily = asyncio.run(get_dashboard_summary(current_user=user, db=db))
     assert daily["backups"]["last_24h"] == 7
     assert daily["backups"]["by_status"]["completed"] == 1
@@ -227,33 +217,3 @@ def test_database_outage_does_not_claim_zero_work_or_storage():
     assert observed["api"]["status"] == "healthy"
     assert observed["api"]["scope"] == "process_liveness"
     assert observed["s3"]["status"] == "unknown"
-
-
-def test_legacy_backup_failure_detail_uses_safe_per_record_reasons(db_session):
-    db = db_session
-    agent = make_agent(db)
-    vm = make_vm(db, agent)
-    safe = make_backup(db, vm, status="failed", tags={"error": "pre_dispatch_refused"})
-    structured = make_backup(
-        db,
-        vm,
-        status="failed",
-        tags={
-            "storage_hold": {
-                "schema": 2,
-                "diagnostic": {
-                    "stage": "native_capture",
-                    "reason": "scratch_exhausted",
-                    "disposition": "refused",
-                },
-            }
-        },
-    )
-    legacy = make_backup(db, vm, status="failed", tags={"error": "credential-marker"})
-    view = asyncio.run(health.get_backup_health_deprecated(org_user(db), db))
-    rows = {row["id"]: row["error"] for row in view["recent_failures"]}
-    assert rows == {
-        safe.id: "Backup refused before dispatch",
-        structured.id: "Scratch exhausted",
-        legacy.id: "Backup failed",
-    }

@@ -7,6 +7,7 @@ Each router handles a specific domain of the API.
 from routers.auth import router as auth_router
 from routers.agents import router as agents_router
 from routers.backups import router as backups_router
+from routers.backup_history import router as backup_history_router
 from routers.schedules import router as schedules_router
 from routers.file_backups import router as file_backups_router
 from routers.groups import router as groups_router
@@ -19,7 +20,6 @@ from routers.activity import router as activity_router
 from routers.api_keys import router as api_keys_router
 from routers.public import router as public_router
 from routers.licensing import router as licensing_router
-from routers.stats import router as stats_router
 from routers.bulk import router as bulk_router
 from routers.queue import router as queue_router
 from routers.notifications import router as notifications_router
@@ -38,6 +38,7 @@ __all__ = [
     "auth_router",
     "agents_router",
     "backups_router",
+    "backup_history_router",
     "schedules_router",
     "file_backups_router",
     "groups_router",
@@ -50,7 +51,6 @@ __all__ = [
     "api_keys_router",
     "public_router",
     "licensing_router",
-    "stats_router",
     "bulk_router",
     "queue_router",
     "notifications_router",

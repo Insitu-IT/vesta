@@ -166,7 +166,7 @@ def collect(config, oc="oc", context=None, budget=120):
                 )
             sections.append(section)
     return {
-        "schema": "vnbui-install-diagnostics/1",
+        "schema": "vesta-install-diagnostics/1",
         "collected_at": datetime.now(timezone.utc).isoformat(),
         "partial": any(s["status"] != "observed" or s["truncated"] for s in sections),
         "warning": "Recorded installation state only, not health or backup acceptance. Review identifiers before sharing. No logs or Secret values collected.",

@@ -1,5 +1,5 @@
 import {enumLabel, storageCapacity} from '../src/utils/status-labels.js';
-import {agentProvider, selectedNamespaces} from '../src/utils/agent-scope.js';
+import * as agentScope from '../src/utils/agent-scope.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -42,7 +42,7 @@ async function load(path) {
             : specifier.includes('components/licensing') ? {refreshLicenseBanner() {}, renderLicenseSummary() {}, LicensingPanel: class {async load() {} render() {return '';} mount() {}}}
             : specifier.includes('context-help') ? {contextHelp: () => ''}
             : specifier.includes('status-labels') ? {enumLabel: (value, domain) => enumLabel(value, domain, context.window.t), storageCapacity}
-            : specifier.includes('agent-scope') ? {agentProvider, selectedNamespaces}
+            : specifier.includes('agent-scope') ? agentScope
             : specifier.includes('client') ? {apiClient}
             : specifier.includes('security') ? {escapeHtml: value => String(value)}
             : specifier.includes('format') ? {formatDate() {}, formatRelativeTime() {}}

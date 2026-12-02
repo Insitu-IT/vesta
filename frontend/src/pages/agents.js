@@ -1,5 +1,5 @@
 import { contextHelp } from '../components/context-help.js';
-import { agentProvider } from '../utils/agent-scope.js';
+import { agentProvider, agentProviderLabel, agentWorkloadNotices } from '../utils/agent-scope.js';
 import { enumLabel, storageCapacity } from '../utils/status-labels.js';
 /**
  * Agents Page
@@ -168,6 +168,7 @@ export class AgentsPage {
         return filtered.map(agent => {
             const displayName = agent.display_name || agent.hostname || 'Unknown';
             const hostname = agent.hostname || 'unknown';
+            const notices = agentWorkloadNotices(agent);
 
             return `
             <tr>
@@ -194,12 +195,13 @@ export class AgentsPage {
                     </div>
                 </td>
                 <td>
-                    <code class="text-secondary small">${escapeHtml(hostname)}</code><div class="text-secondary small">${agentProvider(agent) === 'unknown' ? enumLabel(null) : escapeHtml(agentProvider(agent) === 'libvirt' ? 'Native libvirt' : 'KubeVirt')}</div>
+                    <code class="text-secondary small">${escapeHtml(hostname)}</code><div class="text-secondary small">${escapeHtml(agentProviderLabel(agent) || enumLabel(null))}</div>
                 </td>
                 <td>
                     <span class="badge bg-${getStatusColor(agent.status, 'agent')}">
                         ${escapeHtml(enumLabel(agent.status))}
                     </span>
+                    ${notices.map(({key, warning}) => `<div class="small ${warning ? 'text-warning' : 'text-secondary'}">${escapeHtml(t(key))}</div>`).join('')}
                 </td>
                 <td>
                     ${this.renderAgentHealth(agent)}
@@ -481,13 +483,15 @@ export class AgentsPage {
         const freeStr = this.formatBytes(freeBytes);
         const totalStr = this.formatBytes(totalBytes);
 
-        // Warn if less than 10% or less than 10GB free
-        const freeGb = freeBytes / (1024 * 1024 * 1024);
-        const isLow = freePercent < 10 || (agentProvider(agent) !== 'kubevirt' && freeGb < 10);
+        const reportedRole = metrics.storage_role;
+        const isJournal = reportedRole === 'journal' ||
+            (reportedRole !== 'native_capture' && ['kubevirt', 'none'].includes(agentProvider(agent)));
+        const freeGiB = freeBytes / (1024 * 1024 * 1024);
+        const isLow = freePercent < 10 || (!isJournal && freeGiB < 10);
 
         return `
             <div class="${isLow ? 'text-warning' : ''}" title="${t('agents.shared_destination')}">
-                <div class="text-secondary small">${t(agentProvider(agent) === 'kubevirt' ? 'experience.journal_space' : 'experience.capture_space')}</div>
+                <div class="text-secondary small">${t(isJournal ? 'experience.journal_space' : 'experience.capture_space')}</div>
                 <div>${freeStr} ${t('agents.free')}</div>
                 <div class="text-secondary small">${t('experience.capacity_percent', {percent: freePercent, total: totalStr})}</div>
             </div>

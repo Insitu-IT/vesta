@@ -107,6 +107,8 @@ type Config struct {
 	Workloads          string
 	FileBackupConfig   string
 	FileBackupState    string
+	VMWorkloadStatus   string   // startup observation for the configured native VM workload
+	FileWorkloadStatus string   // startup observation for the configured managed file workload
 	ManagedFileSets    []string // published only after local file backup activation
 	ManagedFileStorage map[string]interface{}
 
@@ -115,7 +117,7 @@ type Config struct {
 	KubeNamespace             string   // namespace scope (empty = cluster-wide)
 	KubevirtResourcePrefix    string   // installation-owned Kubernetes naming; empty retains legacy vnbui
 	KubevirtBackupScratchPVC  string   // filesystem PVC used by KubeVirt pull-mode backup
-	KubevirtRestoreImage      string   // installation-pinned image containing /vnbui-restore
+	KubevirtRestoreImage      string   // installation-pinned image containing /vesta-restore
 	KubevirtRestoreCAFile     string   // optional trusted S3 CA bundle copied into the restore worker
 	KubevirtRestoreNamespaces []string // installation-owned exact destination allowlist
 
@@ -128,6 +130,23 @@ type Config struct {
 // Load creates a Config from environment variables with defaults.
 func Load() *Config {
 	hostname, _ := os.Hostname()
+	keyFilePath := envStr("KEY_FILE_PATH", defaultStatePath("agent.key"))
+	statePath := defaultStatePath
+	if keyFilePath == filepath.Join(legacyStateDir, "agent.key") {
+		// Stock earlier deployments set KEY_FILE_PATH while the other
+		// state paths could be implicit or pending first enrollment.
+		statePath = func(name string) string { return filepath.Join(legacyStateDir, name) }
+	}
+	callbackCert := envStr("CALLBACK_CLIENT_CERT_FILE", "")
+	callbackKey := envStr("CALLBACK_CLIENT_KEY_FILE", "")
+	tlsJournal := envStr("TLS_JOURNAL_DIR", "")
+	if tlsJournal == "" {
+		tlsJournal = statePath("certs")
+		if callbackCert == filepath.Join(legacyStateDir, "certs", "agent.crt") &&
+			callbackKey == filepath.Join(legacyStateDir, "certs", "agent.key") {
+			tlsJournal = filepath.Join(legacyStateDir, "certs")
+		}
+	}
 
 	c := &Config{
 		AgentDisplayName:           envStr("AGENT_DISPLAY_NAME", ""),
@@ -143,14 +162,14 @@ func Load() *Config {
 		AgentAPIKey:                envStr("AGENT_API_KEY", ""),
 		OrchestratorAPIKey:         envStr("ORCHESTRATOR_API_KEY", ""),
 		RegistrationKey:            envStr("REGISTRATION_KEY", ""),
-		KeyFilePath:                envStr("KEY_FILE_PATH", "/var/lib/vnbui/agent.key"),
+		KeyFilePath:                keyFilePath,
 		KeystoreIdentity:           envStr("KEYSTORE_IDENTITY", ""),
 		LibvirtURI:                 envStr("LIBVIRT_URI", "qemu:///system"),
 		MockLibvirt:                envBool("MOCK_LIBVIRT", false),
-		BackupStoragePath:          envStr("BACKUP_STORAGE_PATH", "/var/lib/vnbui/backups"),
+		BackupStoragePath:          envStr("BACKUP_STORAGE_PATH", statePath("backups")),
 		NativeStagingRoot:          envStr("NATIVE_STAGING_ROOT", ""),
 		NativeStagingSocket:        envStr("NATIVE_STAGING_SOCKET", ""),
-		NativeRestoreRoot:          envStr("NATIVE_RESTORE_ROOT", "/var/lib/vnbui/restores"),
+		NativeRestoreRoot:          envStr("NATIVE_RESTORE_ROOT", statePath("restores")),
 		NativeRestoreCAFile:        envStr("NATIVE_RESTORE_CA_FILE", ""),
 		VirtnbdbackupPath:          envStr("VIRTNBDBACKUP_PATH", "/usr/bin/virtnbdbackup"),
 		VirtnbdrestorePath:         envStr("VIRTNBDRESTORE_PATH", "/usr/bin/virtnbdrestore"),
@@ -163,20 +182,20 @@ func Load() *Config {
 		EnableAPIKeyValidation:     envBool("ENABLE_API_KEY_VALIDATION", true),
 		RequireTLS:                 envBool("REQUIRE_TLS", false),
 		OrchestratorVerifySSL:      envBool("ORCHESTRATOR_VERIFY_SSL", true),
-		CallbackClientCertFile:     envStr("CALLBACK_CLIENT_CERT_FILE", ""),
-		CallbackClientKeyFile:      envStr("CALLBACK_CLIENT_KEY_FILE", ""),
+		CallbackClientCertFile:     callbackCert,
+		CallbackClientKeyFile:      callbackKey,
 		TLSEnabled:                 envBool("TLS_ENABLED", false),
 		TLSCertFile:                envStr("TLS_CERT_FILE", ""),
 		TLSKeyFile:                 envStr("TLS_KEY_FILE", ""),
 		TLSCAFile:                  envStr("TLS_CA_FILE", ""),
 		TLSClientCAFile:            envStr("TLS_CLIENT_CA_FILE", ""),
 		TLSVerifyClient:            envBool("TLS_VERIFY_CLIENT", false),
-		TLSJournalDir:              envStr("TLS_JOURNAL_DIR", ""),
+		TLSJournalDir:              tlsJournal,
 		HeartbeatInterval:          envInt("HEARTBEAT_INTERVAL", 30),
 		HeartbeatEnabled:           envBool("HEARTBEAT_ENABLED", true),
 		LogLevel:                   envStr("LOG_LEVEL", "INFO"),
 		Provider:                   envStr("PROVIDER", "libvirt"),
-		Workloads:                  envStr("VESTA_WORKLOADS", "vm"),
+		Workloads:                  "vm",
 		FileBackupConfig:           envStr("VESTA_FILE_BACKUP_CONFIG", "/etc/vesta/file-backups.json"),
 		FileBackupState:            envStr("VESTA_FILE_BACKUP_STATE", ""),
 		KubeconfigPath:             envStr("KUBECONFIG", ""),
@@ -190,6 +209,10 @@ func Load() *Config {
 		KubeAPIBurst:                      envStrictInt("KUBE_API_BURST", 100),
 		KubevirtTransactionTimeoutSeconds: envStrictInt("KUBEVIRT_TRANSACTION_TIMEOUT_SECONDS", 0),
 		KubevirtNativeTTLSeconds:          envStrictInt("KUBEVIRT_NATIVE_BACKUP_TTL_SECONDS", DefaultNativeBackupTTLSeconds),
+	}
+
+	if workloads, configured := os.LookupEnv("VESTA_WORKLOADS"); configured {
+		c.Workloads = workloads
 	}
 
 	if namespaces := envStr("KUBEVIRT_RESTORE_NAMESPACES", ""); namespaces != "" {
@@ -357,6 +380,20 @@ func (c *Config) ApplyRemoteConfig(remote map[string]interface{}) (applied, skip
 		}
 	}
 	return
+}
+
+const legacyStateDir = "/var/lib/vnbui"
+
+func defaultStatePath(name string) string {
+	current := filepath.Join("/var/lib/vesta", name)
+	legacy := filepath.Join(legacyStateDir, name)
+	if _, err := os.Lstat(current); os.IsNotExist(err) {
+		// Existing unpackaged agents may have relied on the old default.
+		if _, legacyErr := os.Lstat(legacy); !os.IsNotExist(legacyErr) {
+			return legacy
+		}
+	}
+	return current
 }
 
 func envStr(key, def string) string {

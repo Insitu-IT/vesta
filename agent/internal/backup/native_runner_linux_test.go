@@ -434,7 +434,4 @@ func TestNativeRunnerRejectsChangedIntentAndInsecureTransport(t *testing.T) {
 	if _, err := newNativeRunner(context.Background(), e); err == nil {
 		t.Fatal("TLS verification disabled")
 	}
-	if _, err := e.StartUpload(request.Intent.BackupID, "/tmp"); err == nil {
-		t.Fatal("native path-only upload admitted")
-	}
 }

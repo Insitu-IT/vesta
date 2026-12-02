@@ -354,7 +354,7 @@ async def test_foreign_event_loop_refuses_before_history_or_delivery(monkeypatch
         with pytest.raises(RuntimeError, match="owning event loop"):
             await manager.emit_event("foreign", {})
         with pytest.raises(RuntimeError, match="owning event loop"):
-            manager.get_events_since()
+            manager.get_event_page()
         with pytest.raises(RuntimeError, match="owning event loop"):
             await manager.cleanup()
 
@@ -391,7 +391,7 @@ async def test_realtime_cleanup_drains_listener_and_blocks_emit_and_poll(monkeyp
     with pytest.raises(RuntimeError, match="closed"):
         await manager.emit_event("late", {})
     with pytest.raises(RuntimeError, match="closed"):
-        manager.get_events_since()
+        manager.get_event_page()
     await manager.cleanup()
     assert task.cancelled() and settled.is_set()
     assert not manager.event_history and not manager.dispatch_lifetime.tasks

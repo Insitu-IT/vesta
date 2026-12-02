@@ -5,6 +5,7 @@ python3-libvirt/libvirt_qemu and qemu-img; there is no older-provider fallback.
 No checkpoint deletion, job abort, QMP mutation, or live-domain restore occurs.
 """
 
+import contextlib
 from decimal import Decimal, ROUND_CEILING
 import hashlib
 import json
@@ -320,11 +321,16 @@ def verify_image_tool():
     )
 
 
-def verify_runtime_versions(libvirt_version, qemu_version):
+def verify_libvirt_version(libvirt_version):
     require(
         any(low <= libvirt_version < high for low, high in LIBVIRT_PROFILES),
         "native push profile requires validated libvirt 11.10.x or 12.7.x; other versions are refused",
     )
+
+
+
+def verify_runtime_versions(libvirt_version, qemu_version):
+    verify_libvirt_version(libvirt_version)
     require(
         QEMU_PROFILE[0] <= qemu_version < QEMU_PROFILE[1],
         "native push profile requires running QEMU 10.1.x; upgrade/restart the domain on the supported runtime",
@@ -1422,7 +1428,27 @@ def run_restore(request):
     return results
 
 
+def check_runtime():
+    import libvirt
+    import libvirt_qemu
+
+    verify_image_tool()
+    for owner, methods in (
+        (libvirt.virDomain, ("backupBegin", "backupGetXMLDesc", "checkpointCreateXML", "listAllCheckpoints")),
+        (libvirt.virConnect, ("domainEventRegisterAny", "registerCloseCallback")),
+        (libvirt_qemu, ("qemuMonitorCommand", "qemuMonitorEventRegister")),
+    ):
+        require(all(callable(getattr(owner, name, None)) for name in methods), "libvirt bindings lack native backup operations")
+    connection = libvirt.open("qemu:///system")
+    require(connection is not None, "libvirt connection failed")
+    with contextlib.closing(connection):
+        verify_libvirt_version(connection.getLibVersion())
+
+
 def main():
+    if sys.argv[1:] == ["--check-runtime"]:
+        check_runtime()
+        return
     body = sys.stdin.buffer.read(MAX_JSON + 1)
     require(len(body) <= MAX_JSON, "native request too large")
 

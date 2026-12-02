@@ -1,7 +1,7 @@
 import { apiClient } from '../api/client.js';
 import { operatorRequests } from '../services/operator-requests.service.js';
 import { escapeHtml } from '../utils/security.js';
-import { formatDate, formatSize } from '../utils/format.js';
+import { formatDate } from '../utils/format.js';
 
 const api = '/api/v1';
 const label = key => window.t('file_backups.' + key);
@@ -12,25 +12,24 @@ const date = value => value ? escapeHtml(formatDate(value)) : '—';
 export class FileBackupsPanel {
     constructor(view) {
         this.isSchedule = view === 'schedules';
-        this.resource = this.isSchedule ? 'file-schedules' : 'file-backups';
     }
 
-    mount(root) {
+    mount(root, onSaved) {
         this.destroy();
         if (!root) return;
         this.root = root;
+        this.onSaved = onSaved;
         this.controller = new AbortController();
         this.sets = [];
         this.rows = [];
         this.targetSignature = null;
         this.generation = 0;
-        this.offset = 0;
         this.editId = null;
         this.saving = false;
         this.isAdmin = window.vnbui?.currentUserRole === 'admin';
         this.canWrite = this.isAdmin || (!this.isSchedule && window.vnbui?.currentUserRole === 'operator');
-        root.innerHTML = `<div class="card mt-3">
-            <div class="card-header"><h3 class="card-title">${label(this.isSchedule ? 'schedules' : 'backups')}</h3></div>
+        root.innerHTML = `<div class="card ${this.isSchedule ? 'mt-3' : 'mb-3'}">
+            <div class="card-header"><h3 class="card-title">${this.isSchedule ? label('schedules') : window.t('backups.run_file_title')}</h3></div>
             <div class="card-body">
                 <form class="row g-2 align-items-end" hidden>
                     <label class="col-sm form-label mb-0">${label('set')}
@@ -42,15 +41,11 @@ export class FileBackupsPanel {
                     <div class="col-auto"><button type="submit" class="btn btn-primary"></button></div>
                     <div class="col-auto"><button type="button" class="btn btn-link" data-action="cancel" hidden>
                         ${label('cancel')}</button></div>
-                    <div class="col-12 form-hint" data-policy></div>
+                    <div class="col-12 form-hint text-break" data-policy></div>
                 </form>
                 <div data-message role="status" aria-live="polite"></div>
             </div>
-            <div data-records></div>
-            <nav class="card-footer btn-list" data-paging hidden aria-label="${label('history')}">
-                <button class="btn btn-sm btn-outline-secondary" data-action="previous">${label('previous')}</button>
-                <button class="btn btn-sm btn-outline-secondary" data-action="next">${label('more')}</button>
-            </nav>
+            ${this.isSchedule ? '<div data-records></div>' : ''}
         </div>`;
         const { signal } = this.controller;
         root.addEventListener('submit', event => {
@@ -64,28 +59,25 @@ export class FileBackupsPanel {
             const button = event.target.closest('[data-action]');
             if (button) this.act(button);
         }, { signal });
-        this.refresh();
+        if (this.isSchedule || this.canWrite) this.refresh();
     }
 
     async refresh() {
+        if (!this.controller || this.controller.signal.aborted || (!this.isSchedule && !this.canWrite)) return;
         const { signal } = this.controller;
         const generation = ++this.generation;
         clearTimeout(this.poll);
         try {
             const [sets, records] = await Promise.all([
                 apiClient.get(api + '/file-sets', {}, { signal }),
-                apiClient.get(api + '/' + this.resource, this.isSchedule ? {} : {limit: 50, offset: this.offset}, { signal }),
+                this.isSchedule ? apiClient.get(api + '/file-schedules', {}, { signal }) : null,
             ]);
             if (signal.aborted || generation !== this.generation) return;
             this.sets = sets.items;
-            this.rows = records.items;
-            const paging = this.root.querySelector('[data-paging]');
-            paging.hidden = this.isSchedule || (!this.offset && this.rows.length < 50);
-            paging.querySelector('[data-action=previous]').disabled = this.offset === 0;
-            paging.querySelector('[data-action=next]').disabled = this.rows.length < 50;
-            this.root.hidden = !this.sets.length && !this.rows.length && !this.offset;
+            this.rows = this.isSchedule ? records.items : [];
+            this.root.hidden = !this.sets.length && !this.rows.length;
             this.updateForm();
-            this.showRows();
+            if (this.isSchedule) this.showRows();
             if (this.readError) this.message('');
             this.readError = false;
         } catch (error) {
@@ -144,39 +136,25 @@ export class FileBackupsPanel {
     showRows() {
         const records = this.root.querySelector('[data-records]');
         if (!this.rows.length) {
-            records.innerHTML = `<p class="px-3 text-secondary">${label(this.isSchedule ? 'no_schedules' : 'no_backups')}</p>`;
+            records.innerHTML = `<p class="px-3 text-secondary">${label('no_schedules')}</p>`;
             return;
         }
-        const headings = this.isSchedule ? ['set', 'cron', 'next', 'last_success', 'status'] : ['set', 'started', 'status', 'recovery'];
+        const headings = ['set', 'cron', 'next', 'last_success', 'status'];
         const body = this.rows.map(row => {
             const set = this.sets.find(item => sameSet(item.target, row.target));
             const target = `<bdi>${escapeHtml(set?.host_name || row.target.agent_id)} / ${escapeHtml(row.target.file_set)}</bdi>`;
-            if (this.isSchedule) {
-                const actions = this.isAdmin ? ['edit', row.authority_state === 'fenced' ? 'reauthorize' : row.enabled ? 'pause' : 'enable', 'remove'].map(action =>
-                    `<button class="btn btn-sm btn-outline-secondary" type="button" data-action="${action}" data-id="${escapeHtml(row.id)}">${label(action)}</button>`
-                ).join(' ') : '';
-                return `<tr><td>${escapeHtml(row.name)}<div class="text-secondary small">${target}</div></td>
-                    <td><bdi dir="ltr">${escapeHtml(row.cron_expression)}</bdi></td><td>${date(row.next_run_at)}</td>
-                    <td>${date(row.last_success_at)}</td><td>${label(row.authority_state === 'fenced' ? 'fenced' : row.enabled ? 'enabled' : 'paused')}
-                    <div class="text-secondary small">${escapeHtml(row.last_error || row.last_status || '')}</div></td>
-                    ${this.isAdmin ? `<td><div class="btn-list">${actions}</div></td>` : ''}</tr>`;
-            }
-            const archive = row.s3_path ? `<details><summary>${label('archive')}</summary>
-                <bdi dir="ltr" class="text-break">${escapeHtml(row.s3_path)}</bdi>
-                ${row.s3_version_id ? `<div>${label('object_version')} <bdi>${escapeHtml(row.s3_version_id)}</bdi></div>` : ''}
-                <div>${label('recipient')} <code class="text-break">${escapeHtml(row.recipient_sha256)}</code></div>
-                <div>${escapeHtml(row.storage?.endpoint)} <bdi>${escapeHtml(row.storage?.region)}</bdi></div>
-                <div>SHA-256 <code class="text-break">${escapeHtml(row.archive_sha256)}</code></div>
-                <div>${escapeHtml(row.archive_format)} · ${escapeHtml(formatSize(row.archive_size_bytes))}</div>
-                </details>` : '—';
-            return `<tr><td>${target}</td><td>${date(row.started_at || row.created_at)}</td>
-                <td>${escapeHtml(window.t('file_backups.states.' + row.status))}
-                <div class="text-secondary small">${escapeHtml(row.error || '')}</div>
-                ${row.bytes > 0 || row.status === 'completed' ? `<small>${escapeHtml(row.files)} ${label('files')} · ${escapeHtml(formatSize(row.bytes))}</small>` : ''}</td><td>${archive}</td></tr>`;
+            const actions = this.isAdmin ? ['edit', row.authority_state === 'fenced' ? 'reauthorize' : row.enabled ? 'pause' : 'enable', 'remove'].map(action =>
+                `<button class="btn btn-sm btn-outline-secondary" type="button" data-action="${action}" data-id="${escapeHtml(row.id)}">${label(action)}</button>`
+            ).join(' ') : '';
+            return `<tr><td>${escapeHtml(row.name)}<div class="text-secondary small">${target}</div></td>
+                <td><bdi dir="ltr">${escapeHtml(row.cron_expression)}</bdi></td><td>${date(row.next_run_at)}</td>
+                <td>${date(row.last_success_at)}</td><td>${label(row.authority_state === 'fenced' ? 'fenced' : row.enabled ? 'enabled' : 'paused')}
+                <div class="text-secondary small">${escapeHtml(row.last_error || row.last_status || '')}</div></td>
+                ${this.isAdmin ? `<td><div class="btn-list">${actions}</div></td>` : ''}</tr>`;
         }).join('');
         records.innerHTML = `<div class="table-responsive"><table class="table table-vcenter card-table">
             <thead><tr>${headings.map(key => `<th scope="col">${label(key)}</th>`).join('')}
-            ${this.isSchedule && this.isAdmin ? `<th scope="col">${label('actions')}</th>` : ''}</tr></thead>
+            ${this.isAdmin ? `<th scope="col">${label('actions')}</th>` : ''}</tr></thead>
             <tbody>${body}</tbody></table></div>`;
     }
 
@@ -196,7 +174,7 @@ export class FileBackupsPanel {
             const message = await action();
             if (signal.aborted) return;
             this.message(message);
-            await this.refresh();
+            await Promise.all([this.refresh(), this.onSaved?.()]);
         } catch (error) {
             if (!signal.aborted) this.message(error.message, true);
         } finally {
@@ -248,10 +226,6 @@ export class FileBackupsPanel {
 
     act(button) {
         const action = button.dataset.action;
-        if (!this.isSchedule && (action === 'previous' || action === 'next')) {
-            this.offset = Math.max(0, this.offset + (action === 'next' ? 50 : -50));
-            return this.refresh();
-        }
         if (!this.isAdmin || this.saving) return;
         if (action === 'cancel') { this.clearEdit(); return; }
         const row = this.rows.find(item => item.id === button.dataset.id);

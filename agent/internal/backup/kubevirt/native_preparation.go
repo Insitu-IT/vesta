@@ -246,7 +246,7 @@ func (e *Executor) confirmedParentDrift(ctx context.Context, r *models.StorageTr
 	source, _, _ := unstructured.NestedString(tracker.Object, "spec", "source", "name")
 	checkpoint, _, _ := unstructured.NestedString(tracker.Object, "status", "latestCheckpoint", "name")
 	return string(tracker.GetUID()) != parent.TrackerUID || tracker.GetDeletionTimestamp() != nil ||
-		tracker.GetAnnotations()["vnbui.insitu/vm-uid"] != s.VMUID || source != r.Plan.VMName || checkpoint != parent.Checkpoint
+		!kvtypes.MatchesOwnershipAnnotations(tracker, map[string]string{"vm-uid": s.VMUID}) || source != r.Plan.VMName || checkpoint != parent.Checkpoint
 }
 
 func (e *Executor) confirmedNativeDrift(ctx context.Context, state *storageupload.State) bool {
@@ -344,7 +344,7 @@ func (e *Executor) prepareNativeObject(ctx context.Context, j *storageupload.Jou
 	obj.SetName(o.Name)
 	obj.SetNamespace(r.Plan.Source.Namespace)
 	obj.SetOwnerReferences([]metav1.OwnerReference{owner})
-	obj.SetAnnotations(map[string]string{"vnbui.insitu/vm-uid": r.Plan.Source.VMUID, "vnbui.insitu/attempt-id": r.Plan.AttemptID, "vnbui.insitu/reservation-id": r.ReservationID, "vnbui.insitu/plan-sha256": r.PlanSHA256})
+	obj.SetAnnotations(kvtypes.OwnershipAnnotations(nativeOwnershipFields(r)))
 	obj.SetLabels(map[string]string{"app.kubernetes.io/managed-by": e.cfg.KubevirtPrefix()})
 	switch index {
 	case 0:
@@ -386,18 +386,27 @@ func (e *Executor) prepareNativeObject(ctx context.Context, j *storageupload.Jou
 	return j.ObserveNative(o.Role, string(created.GetUID()), string(owner.UID), true)
 }
 
+func nativeOwnershipFields(r *models.StorageTransactionRequest) map[string]string {
+	return map[string]string{
+		"vm-uid":         r.Plan.Source.VMUID,
+		"attempt-id":     r.Plan.AttemptID,
+		"reservation-id": r.ReservationID,
+		"plan-sha256":    r.PlanSHA256,
+	}
+}
+
 func validNativeObject(obj *unstructured.Unstructured, r *models.StorageTransactionRequest, n *storageupload.NativeState, index int, created bool) bool {
 	if obj == nil || obj.GetUID() == "" || obj.GetDeletionTimestamp() != nil || obj.GetName() != n.Objects[index].Name || obj.GetNamespace() != r.Plan.Source.Namespace {
 		return false
 	}
-	annotations := obj.GetAnnotations()
-	if annotations["vnbui.insitu/vm-uid"] != r.Plan.Source.VMUID {
+	fields := map[string]string{"vm-uid": r.Plan.Source.VMUID}
+	if created {
+		fields = nativeOwnershipFields(r)
+	}
+	if !kvtypes.MatchesOwnershipAnnotations(obj, fields) {
 		return false
 	}
 	if created {
-		if annotations["vnbui.insitu/attempt-id"] != r.Plan.AttemptID || annotations["vnbui.insitu/reservation-id"] != r.ReservationID || annotations["vnbui.insitu/plan-sha256"] != r.PlanSHA256 {
-			return false
-		}
 		owner := nativeOwner(r, n, index)
 		refs := obj.GetOwnerReferences()
 		if len(refs) != 1 || refs[0].UID != owner.UID || refs[0].Name != owner.Name || refs[0].Kind != owner.Kind || refs[0].APIVersion != owner.APIVersion || refs[0].Controller == nil || !*refs[0].Controller {

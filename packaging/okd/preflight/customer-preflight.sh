@@ -44,7 +44,7 @@ command -v jq >/dev/null || { echo 'jq is required' >&2; exit 2; }
 oc_cmd=("$oc_binary" --request-timeout=20s)
 [[ -z "$context" ]] || oc_cmd+=(--context "$context")
 if [[ -z "$output" ]]; then
-  output=$(mktemp -d ./vnbui-customer-preflight.XXXXXXXX)
+  output=$(mktemp -d ./vesta-customer-preflight.XXXXXXXX)
 else
   mkdir -m 700 -- "$output" || { echo 'Output must be a new directory with an existing parent' >&2; exit 2; }
 fi

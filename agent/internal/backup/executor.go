@@ -22,10 +22,9 @@ type Executor struct {
 	cfg       *config.Config
 	resources *resources.Manager
 
-	mu         sync.RWMutex
-	jobs       map[string]*models.BackupProgress
-	cancels    map[string]context.CancelFunc
-	mockStages map[string]mockBackupStage
+	mu      sync.RWMutex
+	jobs    map[string]*models.BackupProgress
+	cancels map[string]context.CancelFunc
 
 	s3mu     sync.RWMutex
 	s3Config *S3Config
@@ -37,11 +36,10 @@ type Executor struct {
 // NewExecutor creates a backup executor.
 func NewExecutor(cfg *config.Config, res *resources.Manager) *Executor {
 	return &Executor{
-		cfg:        cfg,
-		resources:  res,
-		jobs:       make(map[string]*models.BackupProgress),
-		cancels:    make(map[string]context.CancelFunc),
-		mockStages: make(map[string]mockBackupStage),
+		cfg:       cfg,
+		resources: res,
+		jobs:      make(map[string]*models.BackupProgress),
+		cancels:   make(map[string]context.CancelFunc),
 	}
 }
 
@@ -190,113 +188,6 @@ func (e *Executor) CancelBackup(backupID string) error {
 	cancel()
 
 	return nil
-}
-
-// StartUpload runs the deprecated upload action for a closed mock-development
-// stage. A real native job uses its own durable upload admission.
-func (e *Executor) StartUpload(backupID, outputPath string) (*models.BackupProgress, error) {
-	if !e.legacyMockEnabled() {
-		return nil, fmt.Errorf("native upload requires its durable closed-file admission; path-only retries are unsupported")
-	}
-	s3Cfg := e.getS3Config()
-	if s3Cfg == nil || !s3Cfg.UseSSL {
-		return nil, fmt.Errorf("mock upload requires HTTPS S3")
-	}
-
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	stage, ok := e.mockStages[backupID]
-	if !ok || stage.path != outputPath || stage.uploading {
-		return nil, fmt.Errorf("mock upload requires this job's closed local stage")
-	}
-	if err := stage.recheck(); err != nil {
-		return nil, err
-	}
-	stage.uploading = true
-	e.mockStages[backupID] = stage
-
-	progress := &models.BackupProgress{
-		BackupID:        backupID,
-		Status:          models.TaskStatusRunning,
-		StoragePath:     &outputPath,
-		ProgressPercent: 0,
-	}
-	op := "uploading to S3"
-	progress.CurrentOperation = &op
-
-	ctx, cancel := context.WithCancel(context.Background())
-
-	e.jobs[backupID] = progress
-	e.cancels[backupID] = cancel
-
-	go e.runUpload(ctx, cancel, backupID, stage, s3Cfg, progress)
-
-	return progress, nil
-}
-
-func (e *Executor) runUpload(ctx context.Context, cancel context.CancelFunc, backupID string, stage mockBackupStage, s3Cfg *S3Config, progress *models.BackupProgress) {
-	defer cancel()
-	outputPath := stage.path
-	uploadStart := time.Now()
-
-	slog.Info("starting S3 upload", "backup_id", backupID, "bucket", s3Cfg.Bucket)
-
-	// Progress callback — updates progress per-part for real-time reporting
-	onProgress := func(completedBytes, totalBytes int64) {
-		progress.BytesTransferred = completedBytes
-		if totalBytes > 0 {
-			progress.ProgressPercent = int(completedBytes * 100 / totalBytes)
-		}
-	}
-
-	s3Location, err := uploadMockStage(ctx, *s3Cfg, stage, backupID, onProgress)
-	if err != nil {
-		e.mu.Lock()
-		stage.uploading = false
-		e.mockStages[backupID] = stage
-		e.mu.Unlock()
-		msg := fmt.Sprintf("[uploading to S3, %d%%] S3 upload paused (resumable): %v", progress.ProgressPercent, err)
-		progress.Status = models.TaskStatusFailed
-		progress.ErrorMessage = &msg
-		slog.Error("S3 upload failed (resumable)", "backup_id", backupID, "error", err,
-			"bytes_uploaded", progress.BytesTransferred)
-		e.emitEvent(backupID, "", "upload_failed", msg, nil)
-		return
-	}
-
-	slog.Info("uploaded to S3", "backup_id", backupID, "location", s3Location)
-	progress.S3Location = &s3Location
-
-	metrics.BackupPhaseDuration.WithLabelValues("upload").Observe(time.Since(uploadStart).Seconds())
-
-	// Final size from metadata if available
-	meta, _ := ParseMetadata(outputPath)
-	if meta != nil && meta.TotalSizeBytes > progress.BytesTransferred {
-		progress.BytesTransferred = meta.TotalSizeBytes
-	}
-
-	// The completed transfer consumes the stage admission even if local
-	// cleanup fails. Do not retry a second upload to resolve local cleanup.
-	e.mu.Lock()
-	delete(e.mockStages, backupID)
-	e.mu.Unlock()
-	if s3Cfg.DeleteLocal {
-		err = os.RemoveAll(outputPath)
-	} else {
-		err = cleanupDataFiles(outputPath)
-	}
-	if err != nil {
-		e.failBackup(progress, fmt.Sprintf("mock post-upload cleanup failed: %v", err))
-		return
-	}
-
-	progress.Status = models.TaskStatusCompleted
-	progress.ProgressPercent = 100
-
-	metrics.BackupOperationsTotal.WithLabelValues("uploaded", "s3").Inc()
-	slog.Info("S3 upload completed", "backup_id", backupID, "location", s3Location)
-
-	e.emitEvent(backupID, "", "completed", "S3 upload completed", progress)
 }
 
 // ActiveJobs returns backup IDs of all active jobs.
@@ -448,13 +339,11 @@ func (e *Executor) runBackup(ctx context.Context, cancel context.CancelFunc, req
 	}
 	progress.BytesTransferred = sizeBytes
 
-	stage, err := closeMockStage(req.OutputPath, hasEncryption)
-	if err != nil {
-		e.failBackup(progress, fmt.Sprintf("close mock upload stage: %v", err))
+	if err := validateMockStage(req.OutputPath, hasEncryption); err != nil {
+		e.failBackup(progress, fmt.Sprintf("validate finished mock backup: %v", err))
 		return
 	}
 	e.mu.Lock()
-	e.mockStages[req.BackupID] = stage
 	progress.Status = models.TaskStatusCompleted
 	progress.ProgressPercent = 100
 	e.mu.Unlock()
@@ -542,21 +431,6 @@ func (e *Executor) failBackup(progress *models.BackupProgress, errMsg string) {
 
 	// Failure does not establish that a hypervisor writer has stopped. Keep
 	// the exact attempt directory; cleanup needs separate custody resolution.
-}
-
-// cleanupDataFiles deletes large data files from a backup output dir,
-// keeping metadata (checkpoints, vmconfig, cpt, log, qcow.json) for
-// incremental chain continuity.
-func cleanupDataFiles(outputPath string) error {
-	return filepath.WalkDir(outputPath, func(path string, entry os.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		if mockDataFile(entry.Name()) {
-			return os.Remove(path)
-		}
-		return nil
-	})
 }
 
 // isActiveBlockJobError checks the progress log for active block job errors.

@@ -25,7 +25,7 @@ REVIEWED = {
 }
 
 
-def prune(notice=Path("/usr/share/licenses/vnbui/python-pruning.json")):
+def prune(notice=Path("/usr/share/licenses/vesta/python-pruning.json")):
     package = distribution("reportlab")
     if package.version != "4.5.0":
         raise RuntimeError("Review ReportLab font pruning before changing its version")

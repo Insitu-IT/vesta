@@ -12,7 +12,7 @@ The Vesta Community kit runs the API and web console on amd64 OKD or OpenShift. 
 | Managed Linux file sets | A supported Enterprise Linux x86-64 host, locally readable directories, room to stage one encrypted archive, an age public recipient, mutual TLS to the control plane, and a versioned HTTPS S3 bucket supporting conditional writes. [Configure a file set](../okd/runbooks/file-backups.md) |
 | Offline recovery | The `vesta-restore-linux-amd64` binary, read-only access to the bucket, independent recovery trust and any required decryption keys, and a fresh output location. [Recover directly from S3](../okd/runbooks/bucket-recovery.md) |
 
-The published Community kit contains three digest-pinned images and uses the `customer-postgresql` profile. Supply the database separately. Check the delivery profile in the kit before provisioning.
+Both Community installers use the same three digest-pinned images and a customer-managed PostgreSQL database. The online kit uses GHCR. The offline kit carries the images for your local registry.
 
 ## Prepare the workstation and site
 
@@ -47,9 +47,9 @@ Choose the x86_64 `vesta-agent` RPM matching the host’s Enterprise Linux major
 
 If your EL10 host runs the newer libvirt 12.9 and QEMU 11.1 combination, native VM backups on that stack await qualification.
 
-The RPM requires libvirt, the QEMU driver and Python bindings at **11.10.0 or newer**, plus `qemu-img` **10.1.0 or newer**. For native VM backup, Vesta checks the actual virtualization stack. It accepts the libvirt **11.10.x** and **12.7.x** series, a running **QEMU 10.1.x** VM and **qemu-img 10.1.x** on the host. The agent connects to `qemu:///system` and needs at least one eligible qcow2 disk. Check the selected disks on mixed-format VMs.
+File-only hosts can install the agent without libvirt or QEMU. To enable native VM backup, install the libvirt QEMU driver and Python bindings and allow the agent account to reach `qemu:///system`. Vesta qualifies libvirt **11.10.x** and **12.7.x**, a running **QEMU 10.1.x** VM and **qemu-img 10.1.x**. Check that the VM has an eligible qcow2 disk. The Agents screen reports the workloads available on each host.
 
-The package uses systemd, Python 3, ACLs and polkit. Run the packaged service under its dedicated account. Prepare verified HTTPS in both directions, the agent’s server certificate and client CA, and the per-host enrollment credential from Vesta. Preserve the stable host identity, journals and keys under `/var/lib/vesta`. [Install a native agent](https://vestabackup.com/docs/manuals/native-agent/)
+The agent uses systemd, Python 3, ACLs and the packaged service account. On VM hosts, configure socket permissions and polkit for that account. Prepare mutual TLS and the per-host enrollment credential. Preserve the host identity, journals and keys when updating the RPM. [Install a native agent](https://vestabackup.com/docs/manuals/native-agent/)
 
 ### S3 and optional single sign-on
 

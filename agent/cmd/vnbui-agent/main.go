@@ -31,7 +31,6 @@ import (
 	"vnbui/agent/internal/metrics"
 	"vnbui/agent/internal/operationbudget"
 	"vnbui/agent/internal/provider"
-	"vnbui/agent/internal/provider/mock"
 	"vnbui/agent/internal/reconcile"
 	"vnbui/agent/internal/resources"
 	"vnbui/agent/internal/restore"
@@ -91,7 +90,7 @@ func selectExecutors(cfg *config.Config, resMgr *resources.Manager, vmProvider p
 		} else {
 			reconcileFunc = reconcile.NewLibvirtReconciler(vmProvider)
 		}
-	case "virtnbdbackup":
+	case "native_push", "virtnbdbackup":
 		backupExec = backup.NewExecutor(cfg, resMgr)
 		restoreExec = restore.NewExecutor(cfg, resMgr)
 		reconcileFunc = reconcile.NewLibvirtReconciler(vmProvider)
@@ -151,6 +150,7 @@ func main() {
 	scratchProbe := flag.Bool("scratch-probe", false, "Measure the read-only /scratch mount for backup admission")
 	probeReadyFlag := flag.Bool("probe-ready", false, "Probe the local HTTPS listener with the configured client identity")
 	enrollClientCertFlag := flag.Bool("enroll-client-cert", false, "Enroll a journal-owned callback certificate while API-key mode is active")
+	checkWorkloadsFlag := flag.Bool("check-workloads", false, "Probe workloads with this invocation's environment and permissions without starting the agent")
 	providerFlag := flag.String("provider", "", "VM provider: libvirt or mock")
 	flag.Parse()
 	if *scratchProbe {
@@ -189,7 +189,19 @@ func main() {
 		cfg.Provider = *providerFlag
 	}
 
-	filesEnabled, err := configureWorkloads(cfg)
+	filesEnabled, configureErr := configureWorkloads(cfg)
+	if *checkWorkloadsFlag {
+		if configureErr != nil {
+			fmt.Fprintln(os.Stderr, configureErr)
+			os.Exit(1)
+		}
+		if err := checkWorkloads(cfg, filesEnabled); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	err := configureErr
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -235,50 +247,27 @@ func main() {
 	// Set agent info metric
 	metrics.AgentInfo.WithLabelValues(version, cfg.Hostname).Set(1)
 
-	// Initialize VM provider
-	var vmProvider provider.VMProvider
-	switch cfg.Provider {
-	case "none":
-		slog.Info("running Linux file backups without a VM provider")
-	case "libvirt":
-		if newLibvirtProvider != nil {
-			slog.Info("using libvirt VM provider", "uri", cfg.LibvirtURI)
-			vmProvider = newLibvirtProvider(cfg.LibvirtURI)
-		} else {
-			slog.Error("libvirt provider not available (binary built without CGO/libvirt tag)")
-			os.Exit(1)
-		}
-	case "kubevirt":
-		if newKubevirtProvider != nil {
-			slog.Info("using kubevirt VM provider",
-				"kubeconfig", cfg.KubeconfigPath,
-				"namespace", cfg.KubeNamespace,
-			)
-			vmProvider = newKubevirtProvider(cfg)
-			if scoped, ok := vmProvider.(interface {
-				SetNamespaceScope(func() []string, []string)
-			}); ok && cfg.NamespaceScope != nil {
-				scoped.SetNamespaceScope(cfg.SelectedSourceNamespaces, cfg.NamespaceScope.SourceNamespaces)
-			}
-		} else {
-			slog.Error("kubevirt provider not available (binary built without kubevirt tag)")
-			os.Exit(1)
-		}
-	case "mock":
-		slog.Info("using mock VM provider")
-		vmProvider = mock.New()
-	default:
-		slog.Error("unsupported VM provider", "provider", cfg.Provider)
-		os.Exit(1)
-	}
-
-	vmProvider, err = connectVMProvider(vmProvider, filesEnabled)
+	// Probe the VM runtime before registration or any journal writes.
+	resMgr := resources.New(cfg.MaxConcurrentBackups, 1)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	vmProvider, err := connectConfiguredProvider(ctx, cfg)
 	if err != nil {
-		slog.Error("failed to connect to VM provider", "error", err)
+		slog.Error("VM workload unavailable", "status", cfg.VMWorkloadStatus, "error", err)
 		os.Exit(1)
 	}
 	if vmProvider != nil {
 		defer vmProvider.Disconnect()
+	}
+	var backupExec backup.ExecutorIface
+	var restoreExec restore.ExecutorIface
+	var reconcileFunc reconcile.ReconcileFunc
+	if vmProvider != nil {
+		backupExec, restoreExec, reconcileFunc, err = selectExecutors(cfg, resMgr, vmProvider)
+		if err != nil {
+			slog.Error("provider executor selection failed", "error", err)
+			os.Exit(1)
+		}
 	}
 
 	tlsMgr := tlspkg.New(cfg.TLSJournalDir)
@@ -373,22 +362,6 @@ func main() {
 		}
 	}
 
-	// Resource manager for concurrency control
-	resMgr := resources.New(cfg.MaxConcurrentBackups, 1)
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
-	// Select the provider executors before reporting their activation.
-	var backupExec backup.ExecutorIface
-	var restoreExec restore.ExecutorIface
-	var reconcileFunc reconcile.ReconcileFunc
-	if vmProvider != nil {
-		backupExec, restoreExec, reconcileFunc, err = selectExecutors(cfg, resMgr, vmProvider)
-		if err != nil {
-			slog.Error("provider executor selection failed", "error", err)
-			os.Exit(1)
-		}
-	}
 	transactions, transactional := backupExec.(interface {
 		StartStorageTransactions(context.Context) error
 		CloseStorageTransactions() error
@@ -398,6 +371,9 @@ func main() {
 		if err := transactions.StartStorageTransactions(ctx); err != nil {
 			slog.Error("storage transaction activation unavailable", "error", err)
 			activation["storage_transactions"] = "unavailable"
+			if cfg.Provider == "libvirt" {
+				cfg.VMWorkloadStatus = "activation_unavailable"
+			}
 		} else {
 			activation["storage_transactions"] = "available"
 			defer func() { _ = transactions.CloseStorageTransactions() }()
@@ -416,12 +392,18 @@ func main() {
 		}
 	}
 
+	if cfg.VMWorkloadStatus != "" {
+		activation["vm_workload_status"] = cfg.VMWorkloadStatus
+	}
+
 	// --- Reconciliation (before heartbeat, after registration) ---
 	// Matches Python: reconcile_backup_jobs() called before heartbeat.start()
 	hbService := heartbeat.New(cfg, httpClient, version)
 	hbService.SetDiskAdmissionThreshold(resMgr.DiskAdmissionThreshold)
 	var files *filebackup.Runner
-	vmAvailable := func() bool { return vmProvider != nil && vmProvider.IsConnected() }
+	vmAvailable := func() bool {
+		return vmProvider != nil && cfg.VMWorkloadStatus != "activation_unavailable" && vmProvider.IsConnected()
+	}
 	hbService.SetCallbacks(func() int {
 		active := 0
 		if backupExec != nil {
@@ -476,7 +458,6 @@ func main() {
 
 	// TLS manager for mTLS server mode
 	serverOpts := []api.ServerOption{
-		api.WithVMProvider(vmProvider),
 		api.WithBackupExecutor(backupExec),
 		api.WithRestoreExecutor(restoreExec),
 		api.WithResourceManager(resMgr),
@@ -490,6 +471,9 @@ func main() {
 	if serverTLS != nil {
 		serverOpts = append(serverOpts, api.WithTLSConfig(serverTLS))
 		slog.Info("HTTPS server mode enabled", "verify_client", cfg.TLSVerifyClient)
+	}
+	if cfg.FileWorkloadStatus != "" {
+		activation["managed_file_backups"] = cfg.FileWorkloadStatus
 	}
 	if filesEnabled {
 		if serverTLS == nil || serverTLS.ClientAuth != tls.RequireAndVerifyClientCert || cfg.OrchestratorAPIKey == "" ||
@@ -511,9 +495,17 @@ func main() {
 		}
 		activation["managed_file_backups"] = "available"
 		serverOpts = append(serverOpts, api.WithFileBackupExecutor(files))
-		if cfg.Provider == "libvirt" {
-			serverOpts = append(serverOpts, api.WithVMAvailability(vmAvailable))
+	}
+	if cfg.Provider == "libvirt" {
+		serverOpts = append(serverOpts, api.WithVMAvailability(vmAvailable))
+	}
+	if cfg.VMWorkloadStatus != "" {
+		fileStatus := activation["managed_file_backups"]
+		if fileStatus == "" {
+			fileStatus = "disabled"
 		}
+		slog.Info("workload availability", "mode", cfg.Workloads, "provider", cfg.Provider,
+			"vm_status", cfg.VMWorkloadStatus, "file_status", fileStatus, "file_set_count", len(cfg.ManagedFileSets))
 	}
 	activation["verification"] = "unavailable"
 	if vmProvider != nil && serverTLS != nil && cfg.EnableAPIKeyValidation && cfg.OrchestratorAPIKey != "" && cfg.VerificationTimeoutSeconds > 0 && cfg.VerificationTimeoutSeconds <= 604800 {
@@ -593,47 +585,6 @@ func main() {
 	}
 
 	slog.Info("agent stopped")
-}
-
-func connectVMProvider(p provider.VMProvider, filesEnabled bool) (provider.VMProvider, error) {
-	if p == nil {
-		return nil, nil
-	}
-	if err := p.Connect(); err != nil {
-		if !filesEnabled {
-			return nil, err
-		}
-		p.Disconnect()
-		slog.Warn("VM workload unavailable. Restart vesta-agent after libvirt recovers", "error", err)
-		return nil, nil
-	}
-	return p, nil
-}
-
-func configureWorkloads(cfg *config.Config) (bool, error) {
-	switch cfg.Workloads {
-	case "vm":
-		if cfg.Provider == "none" {
-			return false, errors.New("the VM workload requires a VM provider")
-		}
-		return false, nil
-	case "files":
-		cfg.Provider = "none"
-	case "vm,files", "files,vm":
-		if cfg.Provider != "libvirt" {
-			return false, errors.New("mixed workloads require the local libvirt provider")
-		}
-	default:
-		return false, errors.New("VESTA_WORKLOADS must be vm, files, or vm,files")
-	}
-	if !cfg.TLSEnabled || !cfg.TLSVerifyClient || !cfg.EnableAPIKeyValidation ||
-		!cfg.HeartbeatEnabled || !strings.HasPrefix(cfg.OrchestratorURL, "https://") {
-		return false, errors.New("managed file backups require verified HTTPS, inbound mTLS, API-key validation and heartbeat")
-	}
-	if cfg.FileBackupState == "" {
-		cfg.FileBackupState = filepath.Join(filepath.Dir(cfg.KeyFilePath), "file-backups")
-	}
-	return true, nil
 }
 
 func probeReady(cfg *config.Config) error {

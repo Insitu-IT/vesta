@@ -6,7 +6,7 @@ Start with the site, the work you want done, and a credential scoped to that wor
 
 | Task | Command | What it uses |
 | --- | --- | --- |
-| Plan, install or reconfigure a site | `./vesta` from the offline kit | A `vesta.json` manifest and the selected OpenShift context |
+| Plan, install or reconfigure a site | `./vesta` from either installation kit | A `vesta.json` manifest and the selected OpenShift context |
 | Inspect VMs, backups, queues and operator requests | `vesta-cli` | Your site's HTTPS API and an operator identity |
 | Reconstruct raw disks when the server is unavailable | `vesta-restore` | Saved backup-chain metadata, backup objects and any required recovery keys |
 
@@ -32,11 +32,9 @@ For automation that selects commands, read `vesta-cli discover` locally. An oper
 
 ## Migrate direct Vesta Agent HTTP clients
 
-Vesta 6.3 deprecates the agent's `GET /api/vms`, `GET /api/vms/discover`,
+Vesta Agent 6.4 removes `GET /api/vms`, `GET /api/vms/discover`,
 `GET /api/vms/{name}`, `POST /api/backups/{id}/upload`,
-`GET /api/backups/{id}/stream`, and `GET /api/restores/{id}/stream`. Mounted routes send `Deprecation` and link to the
-migration guide, including when a request is refused. They remain available
-for compatibility in 6.3. [API deprecation guide](https://vestabackup.com/docs/api/guide/#deprecated-operations)
+`GET /api/backups/{id}/stream`, and `GET /api/restores/{id}/stream`. Vesta Agent 6.3 sends deprecation guidance for these routes. [API deprecation guide](https://vestabackup.com/docs/api/guide/#deprecated-operations)
 
 - Read inventory from the server with `vesta-cli agents list-vms` or the server
   `GET /api/v1/vms` and `GET /api/v1/vms/{vm_id}` routes. Use the server's VM ID.
@@ -48,9 +46,11 @@ for compatibility in 6.3. [API deprecation guide](https://vestabackup.com/docs/a
   controller and agent handle authenticated storage and publication. A local
   path alone cannot authorize a native backup upload.
 
-Agent enrollment, mTLS, diagnostic health, `/api/version` capability checks,
-transaction callbacks, and retained job journals continue to serve matched
-controller installations.
+Agent enrollment, mTLS, diagnostic health, `/api/version`, transaction callbacks
+and retained job journals continue to support 6.x controllers and agents that
+implement the required workload protocol. An older agent may lack a capability
+required by a newer controller. Check the enrolled agent and workload
+capabilities before dispatch. Use a matching 6.4 agent for new deployments.
 
 ## Track one requested change
 

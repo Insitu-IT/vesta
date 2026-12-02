@@ -22,16 +22,16 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 RUN useradd -u 1001 agentuser && \
-    mkdir -p /var/lib/vnbui/backups && \
-    chown -R agentuser:root /var/lib/vnbui && \
-    chmod -R g+rwX /var/lib/vnbui
+    mkdir -p /var/lib/vesta/backups && \
+    chown -R agentuser:root /var/lib/vesta && \
+    chmod -R g+rwX /var/lib/vesta
 
 COPY --from=builder /runtime/ /
 COPY VERSION /opt/vesta-agent/VERSION
-COPY LICENSE /usr/share/licenses/vnbui/LICENSE
-COPY NOTICE /usr/share/licenses/vnbui/NOTICE
+COPY LICENSE /usr/share/licenses/vesta/LICENSE
+COPY NOTICE /usr/share/licenses/vesta/NOTICE
 LABEL org.opencontainers.image.licenses="LicenseRef-Vesta-MMIT-1.1"
-COPY --from=builder /third-party-notices/ /usr/share/licenses/vnbui/third-party/
+COPY --from=builder /third-party-notices/ /usr/share/licenses/vesta/third-party/
 
 USER 1001
 EXPOSE 8090

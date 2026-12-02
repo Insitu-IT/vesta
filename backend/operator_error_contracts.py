@@ -386,34 +386,6 @@ SOURCE_ERRORS = {
         "handler": "clear_acknowledgement",
         "source": "backend/routers/licensing.py",
     },
-    "DELETE /api/v1/notifications/rules/{rule_id}": {
-        "errors": [
-            {
-                "schema": {
-                    "additionalProperties": False,
-                    "properties": {"detail": {"type": "string"}},
-                    "required": ["detail"],
-                    "type": "object",
-                },
-                "sources": [
-                    "backend/routers/notifications.py:156 -> backend/deps.py:check_role"
-                ],
-                "status": "403",
-            },
-            {
-                "schema": {
-                    "additionalProperties": False,
-                    "properties": {"detail": {"type": "string"}},
-                    "required": ["detail"],
-                    "type": "object",
-                },
-                "sources": ["backend/routers/notifications.py:160"],
-                "status": "404",
-            },
-        ],
-        "handler": "delete_notification_rule",
-        "source": "backend/routers/notifications.py",
-    },
     "DELETE /api/v1/notifications/{notification_id}": {
         "errors": [
             {
@@ -663,11 +635,6 @@ SOURCE_ERRORS = {
     "GET /api/v1/activity": {
         "errors": [],
         "handler": "get_activity",
-        "source": "backend/routers/activity.py",
-    },
-    "GET /api/v1/activity/unified": {
-        "errors": [],
-        "handler": "get_unified_activity_deprecated",
         "source": "backend/routers/activity.py",
     },
     "GET /api/v1/agents": {
@@ -1321,29 +1288,9 @@ SOURCE_ERRORS = {
         "handler": "get_health",
         "source": "backend/routers/health.py",
     },
-    "GET /api/v1/health/agents": {
-        "errors": [],
-        "handler": "get_agent_health_deprecated",
-        "source": "backend/routers/health.py",
-    },
-    "GET /api/v1/health/backups": {
-        "errors": [],
-        "handler": "get_backup_health_deprecated",
-        "source": "backend/routers/health.py",
-    },
-    "GET /api/v1/health/detailed": {
-        "errors": [],
-        "handler": "get_detailed_health_deprecated",
-        "source": "backend/routers/health.py",
-    },
     "GET /api/v1/health/diagnostics": {
         "errors": [],
         "handler": "support_diagnostics",
-        "source": "backend/routers/health.py",
-    },
-    "GET /api/v1/health/system": {
-        "errors": [],
-        "handler": "get_system_health_deprecated",
         "source": "backend/routers/health.py",
     },
     "GET /api/v1/license/info": {
@@ -1442,27 +1389,6 @@ SOURCE_ERRORS = {
     "GET /api/v1/notifications/logs": {
         "errors": [],
         "handler": "list_notification_logs",
-        "source": "backend/routers/notifications.py",
-    },
-    "GET /api/v1/notifications/rules": {
-        "errors": [],
-        "handler": "list_notification_rules",
-        "source": "backend/routers/notifications.py",
-    },
-    "GET /api/v1/notifications/rules/{rule_id}": {
-        "errors": [
-            {
-                "schema": {
-                    "additionalProperties": False,
-                    "properties": {"detail": {"type": "string"}},
-                    "required": ["detail"],
-                    "type": "object",
-                },
-                "sources": ["backend/routers/notifications.py:95"],
-                "status": "404",
-            }
-        ],
-        "handler": "get_notification_rule",
         "source": "backend/routers/notifications.py",
     },
     "GET /api/v1/notifications/settings": {
@@ -1709,22 +1635,6 @@ SOURCE_ERRORS = {
         "handler": "get_restore",
         "source": "backend/routers/restores.py",
     },
-    "GET /api/v1/s3/discover": {
-        "errors": [
-            {
-                "schema": {
-                    "additionalProperties": False,
-                    "properties": {"detail": {"type": "string"}},
-                    "required": ["detail"],
-                    "type": "object",
-                },
-                "sources": ["backend/deps.py:get_admin_user"],
-                "status": "403",
-            }
-        ],
-        "handler": "discover_chains",
-        "source": "backend/routers/s3_import.py",
-    },
     "GET /api/v1/saved-searches": {
         "errors": [],
         "handler": "list_saved_searches",
@@ -1813,11 +1723,6 @@ SOURCE_ERRORS = {
         "handler": "get_settings_v3",
         "source": "backend/routers/config.py",
     },
-    "GET /api/v1/stats": {
-        "errors": [],
-        "handler": "get_stats",
-        "source": "backend/routers/stats.py",
-    },
     "GET /api/v1/updates": {
         "errors": [
             {
@@ -1840,7 +1745,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/realtime.py:267"],
+                "sources": ["backend/routers/realtime.py:259"],
                 "status": "400",
             },
             {
@@ -1863,7 +1768,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/realtime.py:299"],
+                "sources": ["backend/routers/realtime.py:267"],
                 "status": "400",
             },
             {
@@ -1886,7 +1791,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/realtime.py:276"],
+                "sources": ["backend/routers/realtime.py:275"],
                 "status": "400",
             },
             {
@@ -1909,30 +1814,7 @@ SOURCE_ERRORS = {
                     "required": ["detail"],
                     "type": "object",
                 },
-                "sources": ["backend/routers/realtime.py:291"],
-                "status": "400",
-            },
-            {
-                "schema": {
-                    "additionalProperties": False,
-                    "properties": {
-                        "detail": {
-                            "additionalProperties": False,
-                            "properties": {
-                                "code": {
-                                    "const": "realtime_timestamp_invalid",
-                                    "type": "string",
-                                },
-                                "message": {"type": "string"},
-                            },
-                            "required": ["code", "message"],
-                            "type": "object",
-                        }
-                    },
-                    "required": ["detail"],
-                    "type": "object",
-                },
-                "sources": ["backend/routers/realtime.py:314"],
+                "sources": ["backend/routers/realtime.py:290"],
                 "status": "400",
             },
         ],
@@ -3533,72 +3415,6 @@ SOURCE_ERRORS = {
         "handler": "resume_attempt",
         "source": "backend/routers/backups.py",
     },
-    "POST /api/v1/backups/{backup_id}/retry-upload": {
-        "errors": [
-            {
-                "schema": {
-                    "additionalProperties": False,
-                    "properties": {
-                        "detail": {
-                            "additionalProperties": False,
-                            "properties": {
-                                "reason": {"type": "string"},
-                                "status": {"const": "held", "type": "string"},
-                            },
-                            "required": ["status", "reason"],
-                            "type": "object",
-                        }
-                    },
-                    "required": ["detail"],
-                    "type": "object",
-                },
-                "sources": ["backend/routers/backups.py:retry_upload"],
-                "status": "423",
-            },
-            {
-                "schema": {
-                    "additionalProperties": False,
-                    "properties": {"detail": {"type": "string"}},
-                    "required": ["detail"],
-                    "type": "object",
-                },
-                "sources": [
-                    "core/upload_retry.py:90 record_retry_hold",
-                    "backend/core/upload_retry.py:110",
-                ],
-                "status": "403",
-            },
-            {
-                "schema": {
-                    "additionalProperties": False,
-                    "properties": {"detail": {"type": "string"}},
-                    "required": ["detail"],
-                    "type": "object",
-                },
-                "sources": [
-                    "core/upload_retry.py:90 record_retry_hold",
-                    "backend/core/upload_retry.py:113",
-                ],
-                "status": "404",
-            },
-            {
-                "schema": {
-                    "additionalProperties": False,
-                    "properties": {"detail": {"type": "string"}},
-                    "required": ["detail"],
-                    "type": "object",
-                },
-                "sources": [
-                    "core/upload_retry.py:90 record_retry_hold",
-                    "backend/core/upload_retry.py:120",
-                    "backend/core/upload_retry.py:129",
-                ],
-                "status": "409",
-            },
-        ],
-        "handler": "retry_upload",
-        "source": "backend/routers/backups.py",
-    },
     "POST /api/v1/backups/{backup_id}/verify": {
         "errors": [
             {
@@ -4809,24 +4625,6 @@ SOURCE_ERRORS = {
         "handler": "mark_all_notifications_read",
         "source": "backend/routers/notifications.py",
     },
-    "POST /api/v1/notifications/rules": {
-        "errors": [
-            {
-                "schema": {
-                    "additionalProperties": False,
-                    "properties": {"detail": {"type": "string"}},
-                    "required": ["detail"],
-                    "type": "object",
-                },
-                "sources": [
-                    "backend/routers/notifications.py:25 -> backend/deps.py:check_role"
-                ],
-                "status": "403",
-            }
-        ],
-        "handler": "create_notification_rule",
-        "source": "backend/routers/notifications.py",
-    },
     "POST /api/v1/notifications/test": {
         "errors": [
             {
@@ -5119,22 +4917,6 @@ SOURCE_ERRORS = {
         ],
         "handler": "resume_kubevirt_restore",
         "source": "backend/routers/restores.py",
-    },
-    "POST /api/v1/s3/import": {
-        "errors": [
-            {
-                "schema": {
-                    "additionalProperties": False,
-                    "properties": {"detail": {"type": "string"}},
-                    "required": ["detail"],
-                    "type": "object",
-                },
-                "sources": ["backend/deps.py:get_admin_user"],
-                "status": "403",
-            }
-        ],
-        "handler": "import_chain",
-        "source": "backend/routers/s3_import.py",
     },
     "POST /api/v1/saved-searches": {
         "errors": [],
@@ -5558,34 +5340,6 @@ SOURCE_ERRORS = {
         "handler": "registration_url",
         "source": "backend/routers/licensing.py",
     },
-    "PUT /api/v1/notifications/rules/{rule_id}": {
-        "errors": [
-            {
-                "schema": {
-                    "additionalProperties": False,
-                    "properties": {"detail": {"type": "string"}},
-                    "required": ["detail"],
-                    "type": "object",
-                },
-                "sources": [
-                    "backend/routers/notifications.py:118 -> backend/deps.py:check_role"
-                ],
-                "status": "403",
-            },
-            {
-                "schema": {
-                    "additionalProperties": False,
-                    "properties": {"detail": {"type": "string"}},
-                    "required": ["detail"],
-                    "type": "object",
-                },
-                "sources": ["backend/routers/notifications.py:122"],
-                "status": "404",
-            },
-        ],
-        "handler": "update_notification_rule",
-        "source": "backend/routers/notifications.py",
-    },
     "PUT /api/v1/notifications/settings": {
         "errors": [
             {
@@ -5769,32 +5523,6 @@ SOURCE_ERRORS = {
             },
         ],
         "handler": "update_settings_v3",
-        "source": "backend/routers/config.py",
-    },
-    "PUT /api/v1/settings/{setting_id}": {
-        "errors": [
-            {
-                "schema": {
-                    "additionalProperties": False,
-                    "properties": {"detail": {"type": "string"}},
-                    "required": ["detail"],
-                    "type": "object",
-                },
-                "sources": ["backend/routers/config.py:376"],
-                "status": "400",
-            },
-            {
-                "schema": {
-                    "additionalProperties": False,
-                    "properties": {"detail": {"type": "string"}},
-                    "required": ["detail"],
-                    "type": "object",
-                },
-                "sources": ["backend/routers/config.py:360"],
-                "status": "404",
-            },
-        ],
-        "handler": "update_setting",
         "source": "backend/routers/config.py",
     },
     "PUT /api/v1/users/{user_id}": {
@@ -6089,7 +5817,7 @@ def apply_error_contracts(document, routes=()):
                         "Only in demo deployment mode: ordinary API surface is denied"
                         " before handlers"
                     ),
-                    headers=["X-Vnbui-Environment", "X-Vnbui-Simulated"],
+                    headers=["X-Vesta-Environment", "X-Vesta-Simulated"],
                 )
             if path.startswith("/api/v1/demo/"):
                 add(
@@ -6102,7 +5830,7 @@ def apply_error_contracts(document, routes=()):
                         "Only in demo deployment mode: per-source/session window limit"
                         " reached"
                     ),
-                    headers=["Retry-After", "X-Vnbui-Environment", "X-Vnbui-Simulated"],
+                    headers=["Retry-After", "X-Vesta-Environment", "X-Vesta-Simulated"],
                 )
             if login:
                 operation["responses"].pop("422", None)

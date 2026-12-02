@@ -3,6 +3,16 @@
 from fastapi import HTTPException
 
 
+def vm_workload_unavailable(capabilities):
+    """Older agents have no explicit workload status; honor it when present."""
+    return (
+        not isinstance(capabilities, dict)
+        or capabilities.get("provider") == "none"
+        or capabilities.get("vm_workload_available", True) is not True
+        or capabilities.get("vm_workload_status", "available") != "available"
+    )
+
+
 def provider_name(agent):
     return (
         (agent.metrics or {}).get("provider")

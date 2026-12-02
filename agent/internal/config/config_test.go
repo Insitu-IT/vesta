@@ -150,3 +150,33 @@ func TestKubeAPIAndTransactionBudgets(t *testing.T) {
 		t.Fatal("heartbeat changed installation-owned budget")
 	}
 }
+
+func TestInstalledStatePathsRetainLegacyDefaults(t *testing.T) {
+	t.Setenv("KEY_FILE_PATH", "/var/lib/vnbui/agent.key")
+	for _, key := range []string{"BACKUP_STORAGE_PATH", "NATIVE_RESTORE_ROOT"} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("TLS_JOURNAL_DIR", "")
+	t.Setenv("CALLBACK_CLIENT_CERT_FILE", "")
+	t.Setenv("CALLBACK_CLIENT_KEY_FILE", "")
+	cfg := Load()
+	if cfg.TLSJournalDir != "/var/lib/vnbui/certs" ||
+		cfg.BackupStoragePath != "/var/lib/vnbui/backups" ||
+		cfg.NativeRestoreRoot != "/var/lib/vnbui/restores" {
+		t.Fatal("existing installation lost implicit paths")
+	}
+
+	t.Setenv("KEY_FILE_PATH", "/data/agent.key")
+	t.Setenv("CALLBACK_CLIENT_CERT_FILE", "/var/lib/vnbui/certs/agent.crt")
+	t.Setenv("CALLBACK_CLIENT_KEY_FILE", "/var/lib/vnbui/certs/agent.key")
+	if cfg := Load(); cfg.TLSJournalDir != "/var/lib/vnbui/certs" {
+		t.Fatal("existing enrollment cannot address its configured callback identity")
+	}
+	t.Setenv("TLS_JOURNAL_DIR", "/var/lib/vesta/certs")
+	if cfg := Load(); cfg.TLSJournalDir != "/var/lib/vesta/certs" {
+		t.Fatal("explicit TLS journal override ignored")
+	}
+}

@@ -5,7 +5,7 @@ import { installationService } from './services/installation.service.js';
 import { themeService } from './services/theme.service.js';
 import { renderDiskSummary, renderCbtObservation } from './utils/vm-inventory.js';
 import { bindBackupGuidance, loadBackupGuidance, renderBackupGuidance } from './utils/backup-guidance.js';
-import { agentProvider, selectedNamespaces } from './utils/agent-scope.js';
+import { agentProvider, agentProviderLabel, agentWorkloadNotices, selectedNamespaces } from './utils/agent-scope.js';
 import { enumLabel } from './utils/status-labels.js';
 /**
  * Main Application Class
@@ -66,9 +66,9 @@ export class App {
         const translator = window.vnbuiTranslator;
         const locales = translator?.getAvailableLocales() || [];
         const langMenuItems = locales.map(l =>
-            `<a href="#" class="dropdown-item${l.active ? ' active' : ''}" onclick="window.vnbui.setLanguage('${l.code}')">`
+            `<button type="button" class="dropdown-item${l.active ? ' active' : ''}" onclick="window.vnbui.setLanguage('${l.code}')">`
             + `<i class="ti ti-language icon dropdown-item-icon"></i>`
-            + `${l.name}</a>`
+            + `${l.name}</button>`
         ).join('');
 
         app.innerHTML = `
@@ -846,16 +846,6 @@ export class App {
                 }
             },
 
-            downloadBackup: async (backupId) => {
-                try {
-                    const token = authService.getToken();
-                    window.location.href = `/api/v1/backups/${backupId}/download?token=${token}`;
-                    window.vnbui.showToast('Download started', 'info');
-                } catch (error) {
-                    window.vnbui.showToast('Download failed: ' + error.message, 'error');
-                }
-            },
-
             deleteBackup: (backupId, vmName) => {
                 document.getElementById('delete-backup-id').value = backupId;
                 document.getElementById('delete-backup-vm-name').textContent = vmName;
@@ -916,13 +906,6 @@ export class App {
                     setTimeout(() => window.vnbui.refreshPage(), 500);
                 } catch (error) {
                     window.vnbui.showToast('Failed to delete backup: ' + error.message, 'error');
-                }
-            },
-
-            filterBackups: (filter) => {
-                if (window.vnbui.currentPage && window.vnbui.currentPage.filter !== undefined) {
-                    window.vnbui.currentPage.filter = filter;
-                    window.vnbui.refreshPage();
                 }
             },
 
@@ -1317,7 +1300,10 @@ export class App {
                     if (provider === 'kubevirt') {
                         providerBox.innerHTML = `<h4>KubeVirt</h4><dl class="row"><dt class="col-sm-4">${t('agents.scope_installed')}</dt><dd class="col-sm-8">${list(installed)}</dd><dt class="col-sm-4">${t('agents.scope_restore')}</dt><dd class="col-sm-8">${list(scope.restore_namespaces)}</dd><dt class="col-sm-4">${t('agents.scope_scratch')}</dt><dd class="col-sm-8">${scratchList(scope.scratch_pvcs)}</dd><dt class="col-sm-4">${t('agents.scope_applied')}</dt><dd class="col-sm-8">${escapeHtml(String(scope.applied_revision ?? '—'))} / ${escapeHtml(String(config.scope_revision ?? '—'))}</dd></dl><div class="mb-3"><label class="form-label" for="agent-setting-selected_source_namespaces">${t('agents.scope_selected')}</label><textarea class="form-control" id="agent-setting-selected_source_namespaces" ${Array.isArray(installed) && Array.isArray(selected) ? '' : 'disabled'}>${escapeHtml(Array.isArray(selected) ? selected.join(', ') : '')}</textarea><div class="form-hint">${t('agents.scope_hint')}</div></div><p class="text-secondary">${t('agents.kubevirt_paths')}</p><p class="text-secondary">${t('agents.scope_expand')}</p><code class="d-block text-break mb-3" dir="ltr">python3 install/reconfigure.py plan --previous site.previous.json --config site.proposed.json --state change-001</code><div class="alert alert-info">${t('agents.shared_destination')}</div>`;
                     } else {
-                        providerBox.innerHTML = `<h4>${provider === 'libvirt' ? 'Native libvirt' : enumLabel(null)}</h4><p class="text-secondary">${t(provider === 'libvirt' ? 'agents.native_paths' : 'agents.provider_unknown')}</p><div class="alert alert-info">${t('agents.shared_destination')}</div>`;
+                        providerBox.innerHTML = `<h4>${escapeHtml(agentProviderLabel(agent) || enumLabel(null))}</h4><p class="text-secondary">${provider === 'none' ? '' : t(provider === 'libvirt' ? 'agents.native_paths' : 'agents.provider_unknown')}</p><div class="alert alert-info">${t('agents.shared_destination')}</div>`;
+                    }
+                    for (const {key, warning} of agentWorkloadNotices(agent)) {
+                        providerBox.insertAdjacentHTML('beforeend', `<div class="alert ${warning ? 'alert-warning' : 'alert-info'}">${escapeHtml(t(key))}</div>`);
                     }
                     const missing = agent.metrics?.health_issues || [];
                     if (missing.length) providerBox.insertAdjacentHTML('beforeend', `<div class="alert alert-warning">${t('agents.permission_issues')}: ${missing.map(escapeHtml).join(', ')}</div>`);
@@ -2253,6 +2239,10 @@ export class App {
      */
     async refreshPage() {
         const page = window.location.hash.substring(1) || 'dashboard';
+        if (page === 'backups' && this.currentPage?.root?.isConnected && this.currentPage.refresh) {
+            await this.currentPage.refresh();
+            return;
+        }
         await this.navigate(page, false);
     }
 

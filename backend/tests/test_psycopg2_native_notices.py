@@ -180,11 +180,11 @@ def test_installed_native_inventory_is_closed_and_bytes_match(tmp_path, change):
 def check_backend_install_layer(filename, prefix):
     text = (ROOT / filename).read_text()
     assert (
-        f"COPY {prefix}notices/psycopg2-native/ /usr/share/licenses/vnbui/psycopg2-native/"
+        f"COPY {prefix}notices/psycopg2-native/ /usr/share/licenses/vesta/psycopg2-native/"
         in text
     )
     assert (
-        "&& python /tmp/bind-psycopg2-native-notices.py /usr/share/licenses/vnbui/python-installation.json"
+        "&& python /tmp/bind-psycopg2-native-notices.py /usr/share/licenses/vesta/python-installation.json"
         in text
     )
     assert text.index(

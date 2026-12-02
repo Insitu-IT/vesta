@@ -78,20 +78,22 @@ def test_native_prerequisites_match_both_rpm_dependency_declarations():
     assert native[1]["supplier"] == "customer"
     for name in ("vesta-agent.spec", "vesta-agent-prebuilt.spec"):
         spec = (ROOT / "packaging/rpm" / name).read_text()
-        for dependency in (
-            "libvirt-daemon",
-            "libvirt-daemon-driver-qemu",
-            "python3-libvirt",
-            "qemu-img",
-            "acl",
-            "polkit",
-            "systemd",
-            "python3",
-        ):
-            assert any(
-                line.startswith("Requires:") and line.split()[1] == dependency
-                for line in spec.splitlines()
-            )
+        required = {
+            line.split()[1]
+            for line in spec.splitlines()
+            if line.startswith("Requires:")
+        }
+        assert {"acl", "systemd", "python3", "util-linux"} <= required
+        assert not required.intersection(
+            {
+                "libvirt-daemon",
+                "libvirt-daemon-driver-qemu",
+                "python3-libvirt",
+                "qemu-img",
+                "polkit",
+            }
+        )
+        assert "VM protection additionally uses" in native[1]["origin"]
 
 
 @pytest.mark.parametrize(

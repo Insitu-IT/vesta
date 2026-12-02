@@ -263,7 +263,10 @@ def test_demo_policy_denies_standard_api_and_marks_allowed(
     asset_response = client.get("/assets/app.js")
 
     assert allowed.status_code == 200
-    assert allowed.headers["X-Vnbui-Simulated"] == "true"
+    for marked in (allowed, denied, docs):
+        assert marked.headers["X-Vesta-Environment"] == "demo"
+        assert marked.headers["X-Vesta-Simulated"] == "true"
+        assert not any(header.startswith("x-vnbui-") for header in marked.headers)
     assert denied.status_code == 403
     assert denied.json()["detail"]["code"] == "DEMO_POLICY_DENIED"
     assert docs.status_code == 403
@@ -287,6 +290,9 @@ def test_demo_policy_rate_limits_source(monkeypatch, session_factory):
     assert limited.status_code == 429
     assert 1 <= int(limited.headers["Retry-After"]) <= 60
     assert limited.json()["detail"]["code"] == "DEMO_RATE_LIMITED"
+    assert limited.headers["X-Vesta-Environment"] == "demo"
+    assert limited.headers["X-Vesta-Simulated"] == "true"
+    assert not any(header.startswith("x-vnbui-") for header in limited.headers)
 
 
 def test_demo_router_session_lifecycle(db_session, monkeypatch):
@@ -307,12 +313,21 @@ def test_demo_router_session_lifecycle(db_session, monkeypatch):
     created = client.post("/api/v1/demo/sessions")
     assert created.status_code == 201
     assert created.json()["simulated"] is True
+    assert created.headers["set-cookie"].startswith("vesta_demo_session=")
     assert "HttpOnly" in created.headers["set-cookie"]
     assert "Secure" in created.headers["set-cookie"]
 
-    state = client.get("/api/v1/demo/state")
-    assert state.status_code == 200
-    assert state.json()["fixture_version"]
+    original_token = client.cookies["vesta_demo_session"]
+    client.cookies.clear()
+    client.cookies.set("vnbui_demo_session", original_token, path="/api/v1/demo")
+    old_state = client.get("/api/v1/demo/state")
+    assert old_state.status_code == 200
+    assert old_state.json()["fixture_version"]
+
+    current = client.post("/api/v1/demo/sessions")
+    assert current.status_code == 201
+    preferred = client.get("/api/v1/demo/sessions/current")
+    assert preferred.json()["session_id"] == current.json()["session_id"]
 
     reset = client.post("/api/v1/demo/reset")
     assert reset.status_code == 200
@@ -320,6 +335,7 @@ def test_demo_router_session_lifecycle(db_session, monkeypatch):
 
     destroyed = client.delete("/api/v1/demo/sessions/current")
     assert destroyed.status_code == 204
+    assert destroyed.headers["set-cookie"].startswith("vesta_demo_session=")
     assert client.get("/api/v1/demo/state").status_code == 401
 
 

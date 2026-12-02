@@ -1,10 +1,10 @@
 """Discover bucket recovery points without turning bucket contents into backups."""
 
-from typing import Annotated, Literal
+from typing import Literal
 from uuid import uuid4
 
 from botocore.exceptions import BotoCoreError, ClientError
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, UUID4
 from sqlalchemy.orm import Session
 
@@ -19,7 +19,7 @@ from core.recovery_retention import (
 from core.s3_ownership import StorageOwnershipError
 from core.vm_agent_peer import AgentPeerUnavailable
 from database import get_db
-from deps import get_admin_user, get_installation_admin, log_activity
+from deps import get_installation_admin, log_activity
 from models import Agent, Restore
 
 router = APIRouter(prefix="/api/v1", tags=["bucket-recovery"])
@@ -138,17 +138,6 @@ class QueuedRecoveryResponse(BaseModel):
     message: str
 
 
-class RetiredImportDetail(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    code: Literal["unsigned_s3_import_retired"]
-    message: str
-
-
-class RetiredImportResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    detail: RetiredImportDetail
-
-
 def _discover(db, data):
     trust = data.trust.model_dump(exclude_none=True) if data.trust else None
     try:
@@ -173,32 +162,6 @@ def discover_points(
 ):
     """List bounded signed or historical generation metadata from configured S3."""
     return _discover(db, data)
-
-
-@router.get(
-    "/s3/discover", response_model=DiscoverResponse, response_model_exclude_unset=True
-)
-def discover_chains(
-    installation_id: Annotated[str | None, Query(max_length=36)] = None,
-    org_id: Annotated[str | None, Query(max_length=36)] = None,
-    public_key: Annotated[str | None, Query(max_length=43)] = None,
-    cursor: Annotated[str | None, Query(min_length=1, max_length=4096)] = None,
-    legacy: bool = False,
-    current_user=Depends(get_installation_admin),
-    db: Session = Depends(get_db),
-):
-    """Read-only compatibility alias for bucket discovery."""
-    trust = None
-    if installation_id is not None or org_id is not None or public_key is not None:
-        from pydantic import ValidationError
-
-        try:
-            trust = bucket_recovery.TrustAnchor(
-                installation_id=installation_id, org_id=org_id, public_key=public_key
-            )
-        except ValidationError:
-            raise HTTPException(422, "Explicit recovery trust is invalid") from None
-    return _discover(db, DiscoverRequest(trust=trust, cursor=cursor, legacy=legacy))
 
 
 def _require_recovery_admin(user):
@@ -384,28 +347,4 @@ def restore_point(
     )
     return admission.finish(
         receipt.model_dump(mode="json", exclude_unset=True), status=201
-    )
-
-
-@router.post(
-    "/s3/import",
-    status_code=410,
-    response_description="Use bucket discovery and a recovery-only restore.",
-    deprecated=True,
-    response_model=RetiredImportResponse,
-    openapi_extra={
-        "x-no-success-response": "The retired operation always refuses admission"
-    },
-)
-def import_chain(current_user=Depends(get_admin_user)):
-    """Legacy unsigned VM-chain catalog import is retired."""
-    return RetiredImportResponse(
-        detail=RetiredImportDetail(
-            code="unsigned_s3_import_retired",
-            message=(
-                "Use Recover from S3 in Restores or POST /api/v1/recovery/s3/discover. "
-                "For complete unsigned generations, use vesta-restore s3 restore "
-                "--allow-unsigned-legacy to recover into new disks."
-            ),
-        )
     )

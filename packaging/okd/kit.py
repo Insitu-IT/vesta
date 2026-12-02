@@ -25,6 +25,7 @@ sys.dont_write_bytecode = True
 from render import STAGES, base_config, render, resource_name, validate, selected_delivery_profile  # noqa: E402
 
 DELIVERY_PROFILES = ("full", "customer-postgresql")
+COMMUNITY_REGISTRY = "ghcr.io/insitu-it/vesta"
 
 INSTALL_ASSETS = (
     "LICENSE",
@@ -58,7 +59,11 @@ PREFLIGHT_ASSETS = (
 )
 
 # Shared repository helpers keep one source while shipping in the offline kit.
-EXTERNAL_INSTALL_ASSETS = {"scripts/activate-agent-key.py": "activate-agent-key.py"}
+PASSWORD_POLICY_ASSET = "vesta_password_policy.py"
+EXTERNAL_INSTALL_ASSETS = {
+    "scripts/activate-agent-key.py": "activate-agent-key.py",
+    "backend/" + PASSWORD_POLICY_ASSET: PASSWORD_POLICY_ASSET,
+}
 
 # Earlier kits have no registration_documents receipt. New Community kits
 # bind this closed set of offline files to their release manifest.
@@ -118,7 +123,7 @@ RUNBOOK_ASSETS = {
     "packaging/okd/runbooks/bucket-recovery.md": "runbooks/bucket-recovery.md",
     "packaging/okd/runbooks/installation-key-rotation.md": "runbooks/installation-key-rotation.md",
     "packaging/rpm/README.files.md": "runbooks/file-agent.md",
-    "agent/cmd/vnbui-restore/README.md": "runbooks/standalone-recovery.md",
+    "packaging/okd/runbooks/standalone-recovery.md": "runbooks/standalone-recovery.md",
     "packaging/okd/runbooks/upgrade-recovery.md": "runbooks/upgrade-recovery.md",
     "packaging/okd/runbooks/installation-checklist.md": "runbooks/installation-checklist.md",
     "packaging/okd/runbooks/postgresql.md": "runbooks/postgresql.md",
@@ -344,10 +349,32 @@ def verify(root, *, local_site_manifest=False):
             if manifest["kind"] == "images":
                 verify_oci_inventory(root, manifest["metadata"]["images"])
     if manifest["kind"] == "release":
-        nested = verify(root / "images")
-        if "delivery_profile" in manifest["metadata"]:
+        metadata = manifest["metadata"]
+        password_policy_asset = "install/" + PASSWORD_POLICY_ASSET
+        if "bootstrap_password_preflight" in metadata and (
+            type(metadata["bootstrap_password_preflight"]) is not int
+            or metadata["bootstrap_password_preflight"] != 1
+            or password_policy_asset not in actual
+        ):
+            raise ValueError("Missing or unknown bootstrap password preflight")
+        transport = metadata.get("image_transport", "bundled")
+        if transport == "ghcr":
+            if (metadata.get("edition") != "community" or delivery_profile(metadata) != "customer-postgresql"
+                    or metadata.get("site_launcher") != 1 or "registration_documents" not in metadata
+                    or (root / "images").exists()):
+                raise ValueError("Expected an online Community installer with digest-pinned registry images")
+        elif transport == "bundled":
+            nested = verify(root / "images")
+            if (nested["kind"] != "images" or nested["metadata"].get("images") != metadata["images"]
+                    or nested["metadata"].get("delivery_profile") != metadata.get("delivery_profile")):
+                raise ValueError("Bundled image kit or delivery profile differs from release manifest")
+        else:
+            raise ValueError("Unknown installer image transport")
+        if "delivery_profile" in metadata:
             allowed = {"install/" + name for name in install_asset_names()}
             allowed.update("install/" + name for name in EXTERNAL_INSTALL_ASSETS.values())
+            if "bootstrap_password_preflight" not in metadata:
+                allowed.remove(password_policy_asset)
             allowed.update(RUNBOOK_ASSETS.values())
             allowed.difference_update(SITE_LAUNCHER_ASSETS)
             if manifest["metadata"].get("site_launcher") == 1:
@@ -358,18 +385,34 @@ def verify(root, *, local_site_manifest=False):
                 allowed.remove("install/" + VM_PREFLIGHT_ASSET)
             elif type(manifest["metadata"]["vm_preflight"]) is not int or manifest["metadata"]["vm_preflight"] != 1:
                 raise ValueError("Unknown VM preflight revision")
-            allowed.update("images/" + name for name in files(root / "images"))
+            if transport == "bundled":
+                allowed.update("images/" + name for name in files(root / "images"))
             if "registration_documents" in manifest["metadata"]:
                 allowed.update(verify_registration_documents(manifest, actual))
             if set(actual) != allowed:
                 raise ValueError("Unexpected supplied release files outside the closed customer inventory")
-        if nested["metadata"].get("delivery_profile") != manifest["metadata"].get("delivery_profile"):
-            raise ValueError("Bundled image delivery profile differs from release")
-        if nested["kind"] != "images" or nested["metadata"].get("images") != manifest[
-            "metadata"
-        ].get("images"):
-            raise ValueError("Bundled image kit differs from release manifest")
     return manifest
+
+
+def online_installer(offline, destination):
+    """Keep the verified launcher, runbooks and legal files; pull the same images by digest."""
+    manifest = verify(offline)
+    metadata = manifest["metadata"]
+    if (manifest["kind"] != "release" or metadata.get("image_transport", "bundled") != "bundled"
+            or metadata.get("edition") != "community" or delivery_profile(metadata) != "customer-postgresql"):
+        raise ValueError("Expected a complete Community offline kit")
+    destination.mkdir(mode=0o700)
+    for name in manifest["files"]:
+        if not name.startswith("images/"):
+            target = destination / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(offline / name, target)
+    finish(destination, "release", {
+        **metadata,
+        "image_transport": "ghcr",
+        "scope": "Installer, runbooks and pinned public registry image digests",
+    })
+    verify(destination)
 
 
 def assemble_release(image_source, destination, source_revision):
@@ -426,6 +469,7 @@ def assemble_release(image_source, destination, source_revision):
             "source_revision": source_revision,
             "site_launcher": 1,
             "vm_preflight": 1,
+            "bootstrap_password_preflight": 1,
             "source_revision_provenance": "operator-declared; verify OCI build provenance separately",
             **({"delivery_profile": image_manifest["metadata"]["delivery_profile"]} if "delivery_profile" in image_manifest["metadata"] else {}),
             "images": image_manifest["metadata"]["images"],
@@ -493,8 +537,16 @@ def import_images(source, registry):
             "Image kit and explicit destination registry/repository required"
         )
     images = image_digests(manifest["metadata"])
+    # Profiled kits verify a single descriptor and its entire blob graph. Older
+    # multi-reference layouts select the original tag explicitly.
+    suffix = "" if "delivery_profile" in manifest["metadata"] else ":release"
+    sources = {name: "oci:" + str(root / name) + suffix for name in images}
+    return copy_images(images, sources, registry)
+
+
+def copy_images(images, sources, registry):
     result = {}
-    with tempfile.TemporaryDirectory(prefix="vnbui-image-import-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="vesta-image-import-") as temporary:
         for component, digest in images.items():
             target = registry.rstrip("/") + "/" + component
             receipt = Path(temporary) / component
@@ -506,7 +558,7 @@ def import_images(source, registry):
                     "--preserve-digests",
                     "--digestfile",
                     str(receipt),
-                    "oci:" + str(root / component) + ":release",
+                    sources[component],
                     "docker://" + target + ":kit-" + digest[7:19],
                 ],
                 check=True,

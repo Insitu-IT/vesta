@@ -9,8 +9,6 @@ Exposes key operational metrics for monitoring:
 - API request latency
 """
 
-from copy import copy
-
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
@@ -25,7 +23,7 @@ from prometheus_client import (
 REGISTRY = CollectorRegistry()
 
 storage_control_step_seconds = Histogram(
-    "vnbui_storage_control_step_seconds",
+    "vesta_storage_control_step_seconds",
     "Storage control admission, persistence or signing/configuration latency; "
     "nested observations are not wall-time slices",
     ["step"],
@@ -36,66 +34,66 @@ storage_control_step_seconds = Histogram(
 # =============================================================================
 # Application Info
 # =============================================================================
-app_info = Info("vnbui", "vnbui application information", registry=REGISTRY)
+app_info = Info("vesta", "Vesta application information", registry=REGISTRY)
 
 # =============================================================================
 # Backup Metrics
 # =============================================================================
 backups_total = Counter(
-    "vnbui_backups_total",
+    "vesta_backups_total",
     "Total number of backup operations",
     ["status"],  # completed, failed, cancelled
     registry=REGISTRY,
 )
 
 backups_in_progress = Gauge(
-    "vnbui_backups_in_progress",
+    "vesta_backups_in_progress",
     "Number of backups currently running",
     registry=REGISTRY,
 )
 
 backup_duration_seconds = Histogram(
-    "vnbui_backup_duration_seconds",
+    "vesta_backup_duration_seconds",
     "Backup duration in seconds",
     buckets=[60, 300, 600, 1800, 3600, 7200, 14400],  # 1m to 4h
     registry=REGISTRY,
 )
 
 backup_size_bytes = Histogram(
-    "vnbui_backup_size_bytes",
+    "vesta_backup_size_bytes",
     "Backup size in bytes",
     buckets=[1e8, 5e8, 1e9, 5e9, 1e10, 5e10, 1e11],  # 100MB to 100GB
     registry=REGISTRY,
 )
 
 backup_queue_size = Gauge(
-    "vnbui_backup_queue_size", "Number of backups in queue", registry=REGISTRY
+    "vesta_backup_queue_size", "Number of backups in queue", registry=REGISTRY
 )
 
 # =============================================================================
 # Agent Metrics
 # =============================================================================
 agents_total = Gauge(
-    "vnbui_agents_total", "Total number of registered agents", registry=REGISTRY
+    "vesta_agents_total", "Total number of registered agents", registry=REGISTRY
 )
 
 agents_online = Gauge(
-    "vnbui_agents_online", "Number of agents currently online", registry=REGISTRY
+    "vesta_agents_online", "Number of agents currently online", registry=REGISTRY
 )
 
 agents_degraded = Gauge(
-    "vnbui_agents_degraded", "Number of agents in degraded state", registry=REGISTRY
+    "vesta_agents_degraded", "Number of agents in degraded state", registry=REGISTRY
 )
 
 agents_degraded_by_reason = Gauge(
-    "vnbui_agents_degraded_by_reason",
+    "vesta_agents_degraded_by_reason",
     "Number of online agents degraded for a bounded health reason",
     ["reason"],
     registry=REGISTRY,
 )
 
 agent_heartbeats_total = Counter(
-    "vnbui_agent_heartbeats_total",
+    "vesta_agent_heartbeats_total",
     "Total agent heartbeats received",
     ["agent_id"],
     registry=REGISTRY,
@@ -105,14 +103,14 @@ agent_heartbeats_total = Counter(
 # Reconciliation Metrics
 # =============================================================================
 reconciliation_events_total = Counter(
-    "vnbui_reconciliation_events_total",
+    "vesta_reconciliation_events_total",
     "Total reconciliation events processed",
     ["event_type"],  # backup_recovered, backup_orphaned, status_corrected
     registry=REGISTRY,
 )
 
 reconciliation_duration_seconds = Histogram(
-    "vnbui_reconciliation_duration_seconds",
+    "vesta_reconciliation_duration_seconds",
     "Reconciliation processing duration",
     buckets=[0.1, 0.5, 1.0, 2.0, 5.0, 10.0],
     registry=REGISTRY,
@@ -122,34 +120,34 @@ reconciliation_duration_seconds = Histogram(
 # S3 Upload Metrics
 # =============================================================================
 s3_uploads_total = Counter(
-    "vnbui_s3_uploads_total",
+    "vesta_s3_uploads_total",
     "Total S3 upload operations",
     ["status"],  # success, failed
     registry=REGISTRY,
 )
 
 s3_upload_duration_seconds = Histogram(
-    "vnbui_s3_upload_duration_seconds",
+    "vesta_s3_upload_duration_seconds",
     "S3 upload duration in seconds",
     buckets=[1, 5, 10, 30, 60, 120, 300],
     registry=REGISTRY,
 )
 
 s3_upload_retries_total = Counter(
-    "vnbui_s3_upload_retries_total", "Total S3 upload retry attempts", registry=REGISTRY
+    "vesta_s3_upload_retries_total", "Total S3 upload retry attempts", registry=REGISTRY
 )
 
 # =============================================================================
 # WebSocket Metrics
 # =============================================================================
 websocket_connections = Gauge(
-    "vnbui_websocket_connections",
+    "vesta_websocket_connections",
     "Current number of WebSocket connections",
     registry=REGISTRY,
 )
 
 websocket_connections_rejected = Counter(
-    "vnbui_websocket_connections_rejected_total",
+    "vesta_websocket_connections_rejected_total",
     "Total WebSocket connections rejected (limit exceeded)",
     registry=REGISTRY,
 )
@@ -158,23 +156,23 @@ websocket_connections_rejected = Counter(
 # Connector Gauges (for Zabbix/monitoring-integrations)
 # =============================================================================
 vms_total = Gauge(
-    "vnbui_vms_total", "Total VMs discovered across all agents", registry=REGISTRY
+    "vesta_vms_total", "Total VMs discovered across all agents", registry=REGISTRY
 )
 
 encryption_keys_active = Gauge(
-    "vnbui_encryption_keys_active",
+    "vesta_encryption_keys_active",
     "Number of active encryption keys",
     registry=REGISTRY,
 )
 
 last_backup_success_timestamp = Gauge(
-    "vnbui_last_backup_success_timestamp",
+    "vesta_last_backup_success_timestamp",
     "Epoch timestamp of most recent successful backup",
     registry=REGISTRY,
 )
 
 backup_last_success_age_seconds = Gauge(
-    "vnbui_backup_last_success_age_seconds",
+    "vesta_backup_last_success_age_seconds",
     "Seconds since the most recent successful backup for a VM (age since VM "
     "registration if it has never had a successful backup). Enables per-VM "
     "backup-staleness alerting — the signal that was missing when backups "
@@ -187,14 +185,14 @@ backup_last_success_age_seconds = Gauge(
 # Scheduler Metrics
 # =============================================================================
 scheduled_backups_total = Counter(
-    "vnbui_scheduled_backups_total",
+    "vesta_scheduled_backups_total",
     "Total scheduled backup executions",
     ["schedule_id"],
     registry=REGISTRY,
 )
 
 scheduler_misfires_total = Counter(
-    "vnbui_scheduler_misfires_total",
+    "vesta_scheduler_misfires_total",
     "Total scheduler misfire events",
     registry=REGISTRY,
 )
@@ -203,21 +201,14 @@ scheduler_misfires_total = Counter(
 # API Metrics
 # =============================================================================
 api_requests_total = Counter(
-    "vnbui_api_requests_total",
+    "vesta_api_requests_total",
     "Total API requests",
     ["method", "endpoint", "status"],
     registry=REGISTRY,
 )
 
-deprecated_api_requests = Counter(
-    "vesta_api_deprecated_requests_total",
-    "Requests to superseded API operations and response modes",
-    ["method", "route", "mode"],
-    registry=REGISTRY,
-)
-
 api_request_duration_seconds = Histogram(
-    "vnbui_api_request_duration_seconds",
+    "vesta_api_request_duration_seconds",
     "API request duration in seconds",
     ["method", "endpoint"],
     buckets=[0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0],
@@ -228,24 +219,9 @@ api_request_duration_seconds = Histogram(
 # =============================================================================
 # Helper Functions
 # =============================================================================
-class _ExposedMetrics:
-    def collect(self):
-        for family in REGISTRY.collect():
-            if family.name == "vnbui" or family.name.startswith("vnbui_"):
-                # Both series use the same samples so existing dashboards can migrate.
-                branded = copy(family)
-                branded.name = "vesta" + family.name.removeprefix("vnbui")
-                branded.samples = [
-                    sample._replace(name="vesta" + sample.name.removeprefix("vnbui"))
-                    for sample in family.samples
-                ]
-                yield branded
-            yield family
-
-
 def get_metrics():
-    """Render Vesta metrics and backwards-compatible series."""
-    return generate_latest(_ExposedMetrics())
+    """Render the installation metrics registry."""
+    return generate_latest(REGISTRY)
 
 
 def get_content_type():

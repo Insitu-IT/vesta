@@ -144,11 +144,12 @@ def bind_file_capabilities(previous, reported, *, trusted):
     from core.storage_transfer import refreshed_capabilities
 
     current = refreshed_capabilities(previous, reported)
-    for field in FILE_CAPABILITY_FIELDS:
+    file_fields = (*FILE_CAPABILITY_FIELDS, "file_workload_status")
+    for field in file_fields:
         current.pop(field, None)
     if not trusted:
         if previous and previous.get("managed_file_sets"):
-            for field in (*FILE_CAPABILITY_FIELDS, "provider"):
+            for field in (*file_fields, "provider"):
                 if field in previous:
                     current[field] = previous[field]
         return current
@@ -160,6 +161,10 @@ def bind_file_capabilities(previous, reported, *, trusted):
         storage = sanitized_file_storage(reported, names)
         if storage:
             current["managed_file_storage"] = storage
+            if reported.get("file_workload_status") == "available":
+                current["file_workload_status"] = "available"
+    elif reported.get("file_workload_status") == "unconfigured":
+        current["file_workload_status"] = "unconfigured"
     return current
 
 

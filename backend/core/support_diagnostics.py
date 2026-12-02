@@ -207,7 +207,7 @@ def collect(db, org_id, *, backup_id=None):
     report_id = str(uuid4())
     started = time.monotonic()
     report = {
-        "schema": "vnbui-support-diagnostics/1",
+        "schema": "vesta-support-diagnostics/1",
         "report_id": report_id,
         "collected_at": datetime.now(timezone.utc).isoformat(),
         "backend_version": __version__,

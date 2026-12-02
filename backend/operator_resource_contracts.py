@@ -137,23 +137,6 @@ def apply_resource_contracts(document):
         source="routers/backups.py:cleanup_expired_backups",
     )
 
-    retry = paths.get("/api/v1/backups/{backup_id}/retry-upload", {}).get("post")
-    if retry is not None:
-        # The handler always refuses; an invented 200 would invite unsafe retry.
-        retry["responses"] = {
-            k: v for k, v in retry.get("responses", {}).items() if not k.startswith("2")
-        }
-        retry["x-no-success-response"] = (
-            "Always returns a hold/refusal; never grants upload dispatch authority."
-        )
-        retry["x-response-source"] = "routers/backups.py:retry_upload"
-        error(
-            "/api/v1/backups/{backup_id}/retry-upload",
-            "post",
-            423,
-            obj({"status": {"const": "held"}, "reason": STRING}),
-            "Original custody retained; no upload is dispatched.",
-        )
     publish(
         "/api/v1/backups/{backup_id}/resume",
         "post",

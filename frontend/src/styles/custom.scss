@@ -517,3 +517,98 @@ th[data-sort] {
 [data-bs-theme="dark"] ::-webkit-scrollbar-thumb { background: var(--tblr-border-color); }
 .navbar-brand-image { filter: none !important; }
 .theme-toggle { flex-shrink: 0; }
+
+// Keep summary columns independent of the expanded backup receipt.
+html:has(.backups-table) { scrollbar-gutter: stable; }
+
+.backups-table-region { min-inline-size: 0; }
+
+.backups-table {
+  table-layout: fixed;
+  inline-size: 100%;
+
+  .backup-col_target { width: 20%; }
+  .backup-col_kind { width: 11%; }
+  .backup-col_status { width: 16%; }
+  .backup-col_size { width: 8%; }
+  .backup-col_progress { width: 12%; }
+  .backup-col_created { width: 14%; }
+  .backup-col_expires { width: 8%; }
+  .backup-col_actions { width: 11%; }
+
+  th, td, .badge, .btn-link { overflow-wrap: anywhere; white-space: normal; }
+  [hidden] { display: none !important; }
+  .avatar { flex: none; }
+  .backup-target-name, .backup-cell-value, .backup-archive dd { min-inline-size: 0; }
+  .backup-cell-label { display: none; }
+
+  .backups-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .125rem;
+  }
+
+  [data-disclosure][aria-expanded="true"] .icon { transform: rotate(180deg); }
+
+  .backup-detail-row td {
+    background-color: var(--tblr-bg-surface-secondary);
+  }
+
+  .backup-archive {
+    display: grid;
+    grid-template-columns: minmax(0, 12rem) minmax(0, 1fr);
+    gap: .25rem 1rem;
+    dd { margin: 0; }
+  }
+}
+
+@media (max-width: 1199.98px) {
+  .backups-table {
+    display: block;
+
+    colgroup { display: none; }
+
+    thead {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    tbody, tr, td { display: block; }
+
+    .backup-summary-row {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      padding: .5rem .75rem;
+      border-block-start: 1px solid var(--tblr-border-color);
+    }
+
+    .backup-summary-row td {
+      border: 0;
+      padding: .375rem;
+    }
+
+    .backup-cell-1,
+    .backup-cell-8 { grid-column: 1 / -1; }
+
+    .backup-cell-1 .backup-cell-label,
+    .backup-cell-8 .backup-cell-label { display: none; }
+
+    .backup-cell-label {
+      display: block;
+      color: var(--tblr-secondary);
+      font-size: .75rem;
+    }
+
+    .backups-actions .btn {
+      min-inline-size: 2.75rem;
+      min-block-size: 2.75rem;
+    }
+
+    .backup-archive { grid-template-columns: minmax(0, 1fr); }
+    .backup-archive dd { margin-block-end: .25rem; }
+  }
+}

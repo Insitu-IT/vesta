@@ -234,7 +234,6 @@ async def register_agent(
 ORCHESTRATOR_URL={orchestrator_url}
 AGENT_API_KEY={agent_api_key}
 ORCHESTRATOR_API_KEY={orch_key.key_prefix + '...' if orch_key else '(generate in UI)'}
-BACKUP_STORAGE_PATH=/var/lib/vnbui/backups
 LIBVIRT_URI=qemu:///system
 LOG_FORMAT=json
 LOG_LEVEL=INFO

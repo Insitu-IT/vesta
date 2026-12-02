@@ -273,7 +273,7 @@ func (e *Executor) ensureBackupTracker(ctx context.Context, ns, name, vmName, vm
 	tracker, err := e.dynamic.Resource(kvtypes.BackupTrackerResource).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
 	if err == nil {
 		source, _, _ := unstructured.NestedString(tracker.Object, "spec", "source", "name")
-		if tracker.GetAnnotations()["vnbui.insitu/vm-uid"] != vmUID || source != vmName || tracker.GetDeletionTimestamp() != nil {
+		if !kvtypes.MatchesOwnershipAnnotations(tracker, map[string]string{"vm-uid": vmUID}) || source != vmName || tracker.GetDeletionTimestamp() != nil {
 			return false, fmt.Errorf("tracker does not belong to requested VM incarnation")
 		}
 		checkpointName, _, _ := unstructured.NestedString(tracker.Object, "status", "latestCheckpoint", "name")
@@ -287,13 +287,13 @@ func (e *Executor) ensureBackupTracker(ctx context.Context, ns, name, vmName, vm
 		"kind":       "VirtualMachineBackupTracker",
 		"metadata": map[string]interface{}{
 			"name": name, "namespace": ns,
-			"annotations": map[string]interface{}{"vnbui.insitu/vm-uid": vmUID},
-			"labels":      map[string]interface{}{"app.kubernetes.io/managed-by": e.cfg.KubevirtPrefix()},
+			"labels": map[string]interface{}{"app.kubernetes.io/managed-by": e.cfg.KubevirtPrefix()},
 		},
 		"spec": map[string]interface{}{"source": map[string]interface{}{
 			"apiGroup": "kubevirt.io", "kind": "VirtualMachine", "name": vmName,
 		}},
 	}}
+	tracker.SetAnnotations(kvtypes.OwnershipAnnotations(map[string]string{"vm-uid": vmUID}))
 	_, err = e.dynamic.Resource(kvtypes.BackupTrackerResource).Namespace(ns).Create(ctx, tracker, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
 		return false, fmt.Errorf("tracker appeared concurrently; retry after identity verification")

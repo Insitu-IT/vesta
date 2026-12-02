@@ -8,16 +8,17 @@ from fastapi import (
     WebSocketDisconnect,
     Depends,
     Query,
+    Request,
     HTTPException,
 )
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Literal, Optional, Union
+from datetime import datetime
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel
 import os
 import logging
 from functools import wraps
 
-from core.websocket import websocket_manager
+from core.websocket import PUBLIC_SUBPROTOCOLS, websocket_manager
 from core.realtime import realtime
 from deps import get_current_user
 from models import User
@@ -43,8 +44,11 @@ async def connect_authenticated(websocket, backup_id=None):
     from models import Backup
     from jwt import InvalidTokenError
 
-    protocols = websocket.headers.get("sec-websocket-protocol", "").split(",")
-    credentials = [p.strip()[7:] for p in protocols if p.strip().startswith("bearer.")]
+    protocols = [
+        offer.strip()
+        for offer in websocket.headers.get("sec-websocket-protocol", "").split(",")
+    ]
+    credentials = [offer[7:] for offer in protocols if offer.startswith("bearer.")]
     token = credentials[0] if len(credentials) == 1 else ""
     if websocket.query_params.get("token"):
         token = ""  # Credential-bearing URLs are not a supported 6.0 transport.
@@ -64,7 +68,9 @@ async def connect_authenticated(websocket, backup_id=None):
             websocket,
             user_id,
             metadata,
-            subprotocol="vnbui" if "vnbui" in [p.strip() for p in protocols] else None,
+            subprotocol=next(
+                (name for name in PUBLIC_SUBPROTOCOLS if name in protocols), None
+            ),
         )
     except (HTTPException, InvalidTokenError, ValueError):
         await websocket.close(code=1008, reason="Invalid credentials or subscription")
@@ -163,13 +169,11 @@ async def backup_progress_websocket(websocket: WebSocket, backup_id: str):
         await websocket_manager.disconnect(websocket)
 
 
-class LegacyRealtimeEvent(BaseModel):
+class CursorRealtimeEvent(BaseModel):
     type: str
     payload: Dict[str, Any]
     timestamp: datetime
 
-
-class CursorRealtimeEvent(LegacyRealtimeEvent):
     sequence: int
 
 
@@ -197,7 +201,6 @@ class RealtimeErrorDetail(BaseModel):
         "realtime_parameters_conflict",
         "realtime_cursor_invalid",
         "realtime_cursor_contract_required",
-        "realtime_timestamp_invalid",
     ]
     message: str
 
@@ -208,11 +211,11 @@ class RealtimeErrorResponse(BaseModel):
 
 @router.get(
     "/api/v1/updates",
-    response_model=Union[RealtimePage, List[LegacyRealtimeEvent]],
+    response_model=RealtimePage,
     responses={
         400: {
             "model": RealtimeErrorResponse,
-            "description": "Stable coded contract, cursor or timestamp refusal; no cursor content is echoed.",
+            "description": "Stable coded contract or cursor refusal; no cursor content is echoed.",
             "content": {
                 "application/json": {
                     "examples": {
@@ -239,88 +242,61 @@ class RealtimeErrorResponse(BaseModel):
     },
 )
 async def get_updates(
-    since: Optional[str] = Query(
-        None,
-        description="Deprecated aware ISO8601 timestamp; oldest-first limited array, no completeness guarantee",
-    ),
+    request: Request,
     limit: int = Query(100, ge=1, le=500),
-    contract: Optional[int] = Query(None, description="Set 2 for the cursor envelope"),
+    contract: Optional[int] = Query(
+        None,
+        description="Send 2 for the cursor envelope. Missing contract returns HTTP 400.",
+    ),
     cursor: Optional[str] = Query(
         None, max_length=2048, description="Opaque continuation from contract=2"
     ),
     current_user: User = Depends(get_current_user),
 ):
-    """Best-effort process-local invalidations, not lossless history.
+    """Return best-effort process-local invalidations as a cursor page.
 
-    contract=2 returns ordered items and an opaque continuation bound to this
-    process and authenticated organization/user/role. History retains at most
-    1000 events for 300 seconds. Initial/missing, expired, overflowed, restarted
-    or different-worker/scope cursors explicitly require authoritative full-state
+    The cursor is bound to this process and authenticated organization/user/role.
+    History retains at most 1000 events for 300 seconds. Initial, expired,
+    overflowed, restarted or different-worker/scope cursors require a full-state
     resynchronization. Capture next_cursor, read snapshots, then continue from
-    that cursor. Socket messages are hints; use this feed for continuation.
-
-    The legacy since array is deprecated. It returns the oldest matching limit
-    with strict greater-than timestamps; ties and limits cannot prove completeness.
-    since requires Z or an explicit UTC offset; malformed/naive values return 400.
+    that cursor. Socket messages are hints.
     """
-    if contract is not None and contract != 2:
+    if contract not in (None, 2):
         raise HTTPException(
             400,
             detail={
                 "code": "realtime_contract_unsupported",
-                "message": "Unsupported realtime contract",
+                "message": "Unsupported realtime contract; send contract=2",
             },
         )
-    if contract == 2:
-        if since is not None:
-            raise HTTPException(
-                400,
-                detail={
-                    "code": "realtime_parameters_conflict",
-                    "message": "since cannot be combined with contract=2",
-                },
-            )
-        try:
-            return realtime.get_event_page(
-                cursor=cursor,
-                user_id=current_user.id,
-                role=current_user.role,
-                limit=limit,
-            )
-        except ValueError:
-            raise HTTPException(
-                400,
-                detail={
-                    "code": "realtime_cursor_invalid",
-                    "message": "Invalid realtime cursor",
-                },
-            ) from None
-    if cursor is not None:
+    if contract is None:
         raise HTTPException(
             400,
             detail={
                 "code": "realtime_cursor_contract_required",
-                "message": "cursor requires contract=2",
+                "message": "Updates require contract=2",
             },
         )
-    timestamp = None
-    if since is not None:
-        try:
-            timestamp = datetime.fromisoformat(since.replace("Z", "+00:00"))
-            if timestamp.tzinfo is None or timestamp.utcoffset() is None:
-                raise ValueError()
-            timestamp = timestamp.astimezone(timezone.utc)
-        except ValueError:
-            raise HTTPException(
-                400,
-                detail={
-                    "code": "realtime_timestamp_invalid",
-                    "message": "since requires an ISO8601 timestamp with a UTC offset",
-                },
-            ) from None
-    return realtime.get_events_since(
-        timestamp=timestamp,
-        user_id=current_user.id,
-        limit=limit,
-        role=current_user.role,
-    )
+    if "since" in request.query_params:
+        raise HTTPException(
+            400,
+            detail={
+                "code": "realtime_parameters_conflict",
+                "message": "Timestamp polling has been removed; use contract=2 with cursor",
+            },
+        )
+    try:
+        return realtime.get_event_page(
+            cursor=cursor,
+            user_id=current_user.id,
+            role=current_user.role,
+            limit=limit,
+        )
+    except ValueError:
+        raise HTTPException(
+            400,
+            detail={
+                "code": "realtime_cursor_invalid",
+                "message": "Invalid realtime cursor",
+            },
+        ) from None

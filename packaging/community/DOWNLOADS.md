@@ -1,12 +1,17 @@
-# Download Vesta
+# Choose a Vesta download
 
-Open [GitHub Releases](https://github.com/Insitu-IT/vesta/releases/latest) and expand **Assets**.
+Open the latest release and expand **Assets**. For an installation, choose one kit and the verification files. [GitHub Releases](https://github.com/Insitu-IT/vesta/releases/latest)
 
-- **OpenShift Virtualization or OKD** — download the prebuilt installation kit for your architecture. It contains the API, web console, KubeVirt agent and their container images.
-- **Linux files** — choose the `vesta-agent-files` RPM for a file-only host. A libvirt host can use its regular agent for both. [Set up a file backup](../okd/runbooks/file-backups.md).
-- **Native libvirt** — select the `vesta-agent` RPM built for your host distribution and architecture.
-- **Operate an existing site from a workstation or job runner** — download `vesta-cli-linux-amd64`. [Install and use the operator CLI](../../docs/vesta-cli.md).
-- **Recover VM disks or Linux files without an installation** — download `vesta-restore-linux-amd64` for a trusted Linux amd64 workstation. It is the same executable supplied with the agent. [Recover a disk](../okd/runbooks/restore.md#native-raw-disk-recovery) or [recover a file from an archive](../okd/runbooks/file-backups.md#recover-a-file-on-a-clean-workstation).
-- **Verify a download** — get the checksum list, detached signature and release verification keyring from the same release. Confirm the signing fingerprint with your administrator on first use.
+| What you want to do | Download |
+| --- | --- |
+| Install on a cluster with internet access | The `okd-online-amd64.tar.gz` kit. The cluster pulls the API, web console and KubeVirt agent from GHCR by their signed release digests. |
+| Install in a disconnected network | The `okd-offline-amd64.tar.gz` kit. It includes the same installer and the three images for your local registry. |
+| Protect Linux directories or native libvirt VMs | One `vesta-agent` RPM for the host’s Enterprise Linux major version, EL9 or EL10. The agent detects the local VM stack and protects the file sets you configure. |
+| Operate a running site from a terminal | `vesta-cli-linux-amd64`. [Operator CLI](../../docs/vesta-cli.md) |
+| Recover a VM disk or files directly from S3 | `vesta-restore-linux-amd64` on a trusted workstation. [Disk recovery](../okd/runbooks/restore.md#native-raw-disk-recovery) · [File recovery](../okd/runbooks/file-backups.md#recover-a-file-on-a-clean-workstation) |
 
-The [quickstart](../../QUICKSTART.md) walks through verification and installation. You can take the kit into an air-gapped site. The version tag lets you browse the matching Community backup product source. The operator CLI ships as a binary. The compliance download carries its license and dependency notices alongside the software inventories and third-party material for the kit.
+Download `SHA256SUMS`, `SHA256SUMS.asc` and the release keyring to verify the files you chose. The quickstart walks you through verification and installation. [Quickstart](../../QUICKSTART.md)
+
+## Licenses, inventories and source
+
+The small `licenses-and-sbom.tar.gz` download contains the release inventory, upstream notices and SPDX software bills of materials. The separate `image-sources.tar.gz` and `agent-sources.tar.gz` downloads contain the corresponding third-party source and build material for those components. These downloads are optional for installation. To browse the Vesta Community source itself, open the release’s Git tag.

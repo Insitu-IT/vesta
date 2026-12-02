@@ -68,7 +68,11 @@ class TestCAInitialization:
         cert = x509.load_pem_x509_certificate(ca_cert_pem)
         assert (
             cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value
-            == "vnbui-ca"
+            == "vesta-ca"
+        )
+        assert (
+            cert.subject.get_attributes_for_oid(NameOID.ORGANIZATION_NAME)[0].value
+            == "Vesta"
         )
 
         bc = cert.extensions.get_extension_for_class(x509.BasicConstraints)
@@ -138,6 +142,26 @@ class TestAgentCertIssuance:
         # Not a CA
         bc = cert.extensions.get_extension_for_class(x509.BasicConstraints)
         assert bc.value.ca is False
+
+    def test_legacy_named_ca_continues_to_issue_agent_certificates(self):
+        from core.pki import PKIManager
+
+        legacy_ca, legacy_key = PKIManager.initialize_ca(cn="vnbui-ca")
+        manager = PKIManager(legacy_ca, legacy_key)
+        original_info = manager.get_ca_info()
+        agent_cert = manager.issue_agent_cert("unchanged-agent-identity")
+        cert = x509.load_pem_x509_certificate(agent_cert["cert_pem"].encode())
+
+        assert manager.get_ca_info() == original_info
+        assert manager.get_ca_cert_pem().encode() == legacy_ca
+        assert "CN=vnbui-ca" in original_info["issuer"]
+        cert.verify_directly_issued_by(manager.ca_cert)
+        assert cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value == (
+            "unchanged-agent-identity"
+        )
+        assert cert.subject.get_attributes_for_oid(NameOID.ORGANIZATION_NAME)[
+            0
+        ].value == ("vesta-agent")
 
     def test_sans_include_hostname_and_ip(self):
         pki, _, _ = _make_pki()
@@ -210,13 +234,13 @@ class TestBackendCert:
         eku = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage)
         assert ExtendedKeyUsageOID.CLIENT_AUTH in eku.value
 
-    def test_cn_is_vnbui_backend(self):
+    def test_cn_is_vesta_backend(self):
         pki, _, _ = _make_pki()
         result = pki.issue_backend_cert()
         cert = x509.load_pem_x509_certificate(result["cert_pem"].encode())
         assert (
             cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value
-            == "vnbui-backend"
+            == "vesta-backend"
         )
 
     def test_different_from_agent_cert(self):
@@ -311,7 +335,7 @@ class TestCAInfo:
             "fingerprint",
         ):
             assert field in info
-        assert "vnbui-ca" in info["subject"]
+        assert "vesta-ca" in info["subject"]
         assert info["not_after"].endswith("Z")
 
     def test_pem_roundtrip(self):

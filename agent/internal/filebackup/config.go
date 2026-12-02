@@ -37,6 +37,15 @@ type configuration struct {
 	S3CAFile string                 `json:"s3_ca_file"`
 }
 
+// CheckConfiguration validates the local declaration without opening its journal.
+func CheckConfiguration(path, stateDir string) error {
+	if !filepath.IsAbs(stateDir) || filepath.Clean(stateDir) != stateDir {
+		return errors.New("managed file backup state directory must be a clean absolute path")
+	}
+	_, _, err := loadConfig(path, stateDir)
+	return err
+}
+
 func loadConfig(path, stateDir string) (configuration, *backup.S3Config, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {

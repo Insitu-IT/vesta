@@ -25,6 +25,8 @@ bcrypt==5.0.0
 python-multipart==0.0.32
 
 # Utilities
+# Security floor 84.1.0 for PYSEC-2026-3447 and GHSA-xmj3-9gf7-h52w.
+setuptools==84.2.1
 python-dotenv==1.2.2    # CVE-2026-28684 (symlink file-overwrite in set_key/unset_key), fixed in 1.2.2
 
 # Scheduling

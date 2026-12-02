@@ -1,7 +1,7 @@
 {
   "schema": "vesta-community-operator-cli/1",
-  "product_version": "6.3.0",
-  "cli_version": "v0.4.0",
-  "cli_commit": "c8cd0ab80b04aeed1d648a0c4d33848209ce27dc",
-  "api_version": "6.3.0"
+  "product_version": "6.4.0",
+  "cli_version": "v0.5.1",
+  "cli_commit": "cd9162725a1f642be17e04231aee2e3045fef45b",
+  "api_version": "6.4.0"
 }

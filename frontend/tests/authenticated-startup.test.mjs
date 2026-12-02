@@ -86,7 +86,7 @@ test('interactive App.init and restored/OIDC App.init share one live authenticat
     assert.equal(h.sockets.length, 1);
     assert.equal(h.context.window.vnbui.updates, h.updates);
     assert.equal(h.sockets[0].url, 'wss://vesta.test/ws');
-    assert.deepEqual(Array.from(h.sockets[0].protocols), ['vnbui', 'bearer.ordinary-session']);
+    assert.deepEqual(Array.from(h.sockets[0].protocols), ['vesta', 'bearer.ordinary-session']);
     h.sockets[0].open(); await interactive;
     const restore = new App();
     for (const method of ['loadFeatures', 'render', 'setupEventListeners', 'navigate']) restore[method] = () => {};
@@ -111,6 +111,8 @@ test('blocked WebSockets naturally retry once per socket and poll; logout stops 
     await h.flush();
     for (let n = 0; n < 3; n++) {
         assert.equal(h.sockets.length, n + 1);
+        assert.deepEqual(Array.from(h.sockets[n].protocols), n === 0
+            ? ['vesta', 'bearer.session'] : ['vesta', 'vnbui', 'bearer.session']);
         h.sockets[n].fail(); await h.flush();
         if (n === 0) await first;
         if (n < 2) await h.advance(5000);

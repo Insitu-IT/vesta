@@ -1,10 +1,8 @@
 package backup
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -320,57 +318,6 @@ func TestBuildCommandRawFlag(t *testing.T) {
 		t.Error("should have --raw with IncludeRaw=true")
 	}
 }
-
-func TestCleanupDataFiles(t *testing.T) {
-	dir := t.TempDir()
-
-	// Create data files + metadata
-	os.WriteFile(filepath.Join(dir, "vda.full.data.enc"), []byte("encrypted"), 0o644)
-	os.WriteFile(filepath.Join(dir, "vda.full.data.chksum"), []byte("abc123"), 0o644)
-	os.WriteFile(filepath.Join(dir, "vmconfig.virtnbdbackup.0.xml"), []byte("<domain/>"), 0o644)
-	os.WriteFile(filepath.Join(dir, "autostart.virtnbdbackup.0"), []byte("1"), 0o644)
-	os.MkdirAll(filepath.Join(dir, "checkpoints"), 0o755)
-	os.WriteFile(filepath.Join(dir, "checkpoints", "virtnbdbackup.0.xml"), []byte("<cp/>"), 0o644)
-
-	cleanupDataFiles(dir)
-
-	// Data file should be gone
-	if _, err := os.Stat(filepath.Join(dir, "vda.full.data.enc")); err == nil {
-		t.Error("data.enc file should have been deleted")
-	}
-	// Metadata should remain
-	if _, err := os.Stat(filepath.Join(dir, "vmconfig.virtnbdbackup.0.xml")); err != nil {
-		t.Error("vmconfig should be kept")
-	}
-	if _, err := os.Stat(filepath.Join(dir, "vda.full.data.chksum")); err != nil {
-		t.Error("chksum should be kept")
-	}
-	if _, err := os.Stat(filepath.Join(dir, "checkpoints", "virtnbdbackup.0.xml")); err != nil {
-		t.Error("checkpoint should be kept")
-	}
-}
-
-func TestActivityReader(t *testing.T) {
-	data := []byte("hello world")
-	reader := &activityReader{
-		r:            bytes.NewReader(data),
-		lastActivity: &atomic.Int64{},
-	}
-
-	before := time.Now().UnixNano()
-	buf := make([]byte, 5)
-	n, err := reader.Read(buf)
-	if err != nil {
-		t.Fatalf("Read: %v", err)
-	}
-	if n != 5 || string(buf) != "hello" {
-		t.Errorf("expected 'hello', got %q", buf[:n])
-	}
-	if reader.lastActivity.Load() < before {
-		t.Error("lastActivity should be updated after read")
-	}
-}
-
 func containsPair(args []string, flag, value string) bool {
 	for i, a := range args {
 		if a == flag && i+1 < len(args) && args[i+1] == value {

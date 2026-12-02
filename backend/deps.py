@@ -297,7 +297,7 @@ REQUIRE_MTLS = os.getenv("REQUIRE_MTLS", "false").lower() == "true"
 
 import logging as _logging  # noqa: E402
 
-_auth_logger = _logging.getLogger("vnbui.auth")
+_auth_logger = _logging.getLogger("vesta.auth")
 
 
 def _unique_credential(query):

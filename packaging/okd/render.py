@@ -172,14 +172,6 @@ def installed_profile(c):
     return {"edition": edition, "auth_mode": mode, "enabled_modules": sorted(modules)}
 
 
-def compatible_image_env(setting):
-    # Existing release images still read the legacy variable. Kubernetes expands
-    # each alias from the immediately preceding canonical value or Secret reference.
-    name = setting["name"]
-    legacy = "VNBUI_" + name.removeprefix("VESTA_")
-    return [setting, env(legacy, f"$({name})")]
-
-
 def profile_environment(c):
     profile = installed_profile(c)
     return (
@@ -187,11 +179,9 @@ def profile_environment(c):
         if c.get("delivery_profile") == "customer-postgresql"
         else []
     ) + [
-        *compatible_image_env(env("VESTA_EDITION", profile["edition"])),
-        *compatible_image_env(env("VESTA_AUTH_MODE", profile["auth_mode"])),
-        *compatible_image_env(
-            env("VESTA_ENABLED_MODULES", json.dumps(profile["enabled_modules"], separators=(",", ":")))
-        ),
+        env("VESTA_EDITION", profile["edition"]),
+        env("VESTA_AUTH_MODE", profile["auth_mode"]),
+        env("VESTA_ENABLED_MODULES", json.dumps(profile["enabled_modules"], separators=(",", ":"))),
     ]
 
 
@@ -221,11 +211,14 @@ def bundled_delivery_profile():
         or profile not in {"full", "customer-postgresql"}
     ):
         raise ValueError("Invalid bundled release delivery profile")
-    for name in (
-        "install/render.py",
-        "install/config.example.json",
-        "images/manifest.json",
-    ):
+    transport = metadata.get("image_transport", "bundled")
+    names = ["install/render.py", "install/config.example.json"]
+    if transport == "bundled":
+        names.append("images/manifest.json")
+    elif (transport != "ghcr" or metadata.get("edition") != "community"
+          or profile != "customer-postgresql" or (root / "images").exists()):
+        raise ValueError("Unexpected image transport in installer profile")
+    for name in names:
         path = root / name
         if any(
             (root.joinpath(*Path(name).parts[:index])).is_symlink()
@@ -239,20 +232,21 @@ def bundled_delivery_profile():
                 "Bundled installer/profile checksum mismatch; verify the kit"
             )
     example = json.loads((install / "config.example.json").read_text())
-    nested = json.loads((root / "images/manifest.json").read_text())
     expected = {"backend", "frontend", "agent"} | (
         {"postgres"} if profile == "full" else set()
     )
     if (
         example.get("delivery_profile") != profile
-        or nested.get("metadata", {}).get("delivery_profile") != profile
-        or nested.get("metadata", {}).get("images") != metadata.get("images")
         or set(metadata.get("images", {})) != expected
         or metadata.get("supply_contract", {}).get("profile") != profile
-        or nested.get("metadata", {}).get("supply_contract", {}).get("profile")
-        != profile
+        or metadata.get("supply_contract", {}).get("images") != metadata.get("images")
     ):
         raise ValueError("Bundled installer/profile receipt mismatch")
+    if transport == "bundled":
+        nested = json.loads((root / "images/manifest.json").read_text())["metadata"]
+        if (nested.get("delivery_profile") != profile or nested.get("images") != metadata["images"]
+                or nested.get("supply_contract", {}).get("profile") != profile):
+            raise ValueError("Bundled installer/profile receipt mismatch")
     return profile
 
 
@@ -776,7 +770,7 @@ http {
     location /apm/ { return 404; }
     location ^~ /appearance/ {
       root /etc;
-      try_files /vesta$uri /vnbui$uri =404;
+      try_files /vesta$uri =404;
       autoindex off;
       add_header Cache-Control "no-store";
       add_header X-Content-Type-Options "nosniff" always;
@@ -874,9 +868,7 @@ def render(c, stage, *, structural=False):
             *profile_environment(c),
             secret_env(c, "DATABASE_URL", "database_runtime"),
             secret_env(c, "JWT_SECRET", "application"),
-            *compatible_image_env(
-                secret_env(c, "VESTA_ENCRYPTION_KEY", "application", source_key=application_key_name(c))
-            ),
+            secret_env(c, "VESTA_ENCRYPTION_KEY", "application", source_key=application_key_name(c)),
             secret_env(c, "ORCHESTRATOR_TO_AGENT_KEY", "application"),
             *[
                 env(k, v)
@@ -1176,8 +1168,9 @@ def render(c, stage, *, structural=False):
                 "KUBEVIRT_RESTORE_IMAGE": c["images"]["agent"],
                 "AGENT_IP_ADDRESS": kube_name(c, "agent") + "." + vmns + ".svc",
                 "ORCHESTRATOR_URL": "https://" + c["api_host"],
-                "KEY_FILE_PATH": "/var/lib/vnbui/agent.key",
-                "BACKUP_STORAGE_PATH": "/var/lib/vnbui/backups",
+                "KEY_FILE_PATH": "/var/lib/vesta/agent.key",
+                "BACKUP_STORAGE_PATH": "/var/lib/vesta/backups",
+                "TLS_JOURNAL_DIR": "/var/lib/vesta/certs",
                 "ENABLE_API_KEY_VALIDATION": "true",
                 "REQUIRE_TLS": "true",
                 "TLS_ENABLED": "true",
@@ -1210,22 +1203,22 @@ def render(c, stage, *, structural=False):
         ]
         item["volumeMounts"] += [
             mount("scope", "/scope"),
-            mount("journal", "/var/lib/vnbui", readOnly=False),
+            mount("journal", "/var/lib/vesta", readOnly=False),
             mount("tls", "/tls"),
             mount("trust", "/trust"),
         ]
         if c["mtls"]:
             item["env"] += [
                 env("TLS_CLIENT_CA_FILE", "/client-ca/ca.crt"),
-                env("CALLBACK_CLIENT_CERT_FILE", "/var/lib/vnbui/certs/agent.crt"),
-                env("CALLBACK_CLIENT_KEY_FILE", "/var/lib/vnbui/certs/agent.key"),
+                env("CALLBACK_CLIENT_CERT_FILE", "/var/lib/vesta/certs/agent.crt"),
+                env("CALLBACK_CLIENT_KEY_FILE", "/var/lib/vesta/certs/agent.key"),
             ]
             item["volumeMounts"] += [
                 mount("client-ca", "/client-ca"),
             ]
             for probe in ("livenessProbe", "readinessProbe"):
                 item[probe] = {
-                    "exec": {"command": ["/vnbui-agent", "-probe-ready"]},
+                    "exec": {"command": ["/vesta-agent", "-probe-ready"]},
                     "periodSeconds": 15,
                     "initialDelaySeconds": 30,
                     "timeoutSeconds": 6,
@@ -1348,12 +1341,12 @@ def render(c, stage, *, structural=False):
             backend["volumeMounts"].append(
                 mount(
                     "license-keys",
-                    "/etc/vnbui/license-keys.json",
+                    "/etc/vesta/license-keys.json",
                     subPath="license-keys.json",
                 )
             )
             backend["env"].append(
-                env("LICENSE_KEYS_FILE", "/etc/vnbui/license-keys.json")
+                env("LICENSE_KEYS_FILE", "/etc/vesta/license-keys.json")
             )
     if stage == "api" and c.get("appearance"):
         for item in items:

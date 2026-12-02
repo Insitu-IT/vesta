@@ -119,7 +119,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 	}
 	if header.Schema != nativerestore.BundleSchema && (bundle.Schema != "vnbui-kubevirt-restore/1" || len(bundle.Members) == 0) {
-		return errors.New("expected vnbui-kubevirt-restore/1 bundle with a full backup and any following incremental members")
+		return errors.New("expected a KubeVirt recovery bundle with a full backup and any following incremental members")
 	}
 
 	var open storagerestore.ObjectOpener

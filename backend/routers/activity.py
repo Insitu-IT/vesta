@@ -126,23 +126,3 @@ async def get_activity(
         "limit": limit,
         "has_more": total > skip + limit,
     }
-
-
-@router.get("/activity/unified")
-async def get_unified_activity_deprecated(
-    skip: Annotated[int, Query(ge=0)] = 0,
-    limit: Annotated[int, Query(ge=1, description="Clamped to 100 per page")] = 50,
-    source: Optional[str] = None,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """Compatibility alias for the activity feed. Use GET /api/v1/activity."""
-    return await get_activity(
-        skip=skip,
-        limit=limit,
-        source=source,
-        action=None,
-        resource_type=None,
-        db=db,
-        current_user=current_user,
-    )

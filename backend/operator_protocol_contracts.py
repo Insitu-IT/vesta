@@ -418,7 +418,6 @@ def apply_protocol_contracts(document):
         op = operation(path, "get")
         if op is not None and "302" in op.get("responses", {}):
             op["responses"]["302"]["x-no-response-body"] = True
-    # /api/v1/updates already describes both response-model representations.
     for name in ("CursorRealtimeEvent", "LegacyRealtimeEvent"):
         payload = components.get(name, {}).get("properties", {}).get("payload")
         if payload is not None:
@@ -660,63 +659,6 @@ def apply_protocol_contracts(document):
     )
 
     # health.py projections. include can remove any section except base fields.
-    agents_health = obj(
-        {
-            "summary": obj(
-                fields("total_agents online offline", INTEGER)
-                | {"health_percentage": N}
-            ),
-            "agents": array(
-                obj(
-                    fields("id hostname status")
-                    | {
-                        "last_heartbeat": NT,
-                        "time_since_heartbeat_seconds": INTEGER,
-                        "vm_count": INTEGER,
-                    }
-                )
-            ),
-        }
-    )
-    get("/api/v1/health/agents", agents_health)
-    backup_health = obj(
-        {
-            "summary": obj(
-                fields("total_backups completed failed running pending", INTEGER)
-            ),
-            "health_metrics": obj(
-                fields(
-                    "recent_failures_24h recent_completions_24h old_backups_past_retention"
-                    " avg_backup_size_bytes total_storage_bytes",
-                    INTEGER,
-                )
-                | {"success_rate_7d": N}
-            ),
-            "recent_failures": array(
-                obj(fields("id vm_id vm_name error") | {"created_at": NT})
-            ),
-            "health_status": S,
-        }
-    )
-    get("/api/v1/health/backups", backup_health)
-    system_health = obj(
-        {
-            "status": S,
-            "timestamp": NT,
-            "metrics": obj(
-                {
-                    "agents": obj(fields("total online offline", INTEGER)),
-                    "vms": obj({"total": INTEGER}),
-                    "backups": obj(fields("total running", INTEGER)),
-                    "schedules": obj(fields("total active inactive", INTEGER)),
-                    "users": obj({"total": INTEGER}),
-                    "storage": obj({"total_bytes": INTEGER, "total_gb": N}),
-                }
-            ),
-            "activity": obj({"recent_actions_1h": INTEGER}),
-        }
-    )
-    get("/api/v1/health/system", system_health)
     health_properties = {
         "status": S,
         "timestamp": NT,
@@ -769,7 +711,6 @@ def apply_protocol_contracts(document):
         "services": array(obj(fields("name description status"))),
     }
     get("/api/v1/health", obj(health_properties, required=["status", "timestamp"]))
-    get("/api/v1/health/detailed", obj(health_properties))
 
     # support_diagnostics.collect uses finite allowlisted projections only.
     def diagnostic_row(

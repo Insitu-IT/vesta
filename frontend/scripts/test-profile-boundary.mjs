@@ -1,5 +1,5 @@
 import {enumLabel, storageCapacity} from '../src/utils/status-labels.js';
-import {agentProvider, selectedNamespaces} from '../src/utils/agent-scope.js';
+import * as agentScope from '../src/utils/agent-scope.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -39,7 +39,7 @@ const deps = spec => spec.includes('authenticated-startup') ? {startAuthenticate
     : spec.includes('vm-inventory') ? {renderDiskSummary: () => '', renderCbtObservation: () => ''}
     : spec.includes('context-help') ? {contextHelp: () => ''}
     : spec.includes('status-labels') ? {enumLabel: (value, domain) => enumLabel(value, domain, context.window.t), storageCapacity}
-    : spec.includes('agent-scope') ? {agentProvider, selectedNamespaces}
+    : spec.includes('agent-scope') ? agentScope
     : spec.includes('auth.service') ? {authService: auth}
     : spec.includes('client') ? {apiClient} : spec.includes('security') ? {escapeHtml}
     : spec.includes('format') ? {formatDate: () => '', formatRelativeTime: () => ''}

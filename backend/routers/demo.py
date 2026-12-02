@@ -4,7 +4,13 @@ from config import settings
 from database import get_db
 from core.tenant_context import DemoContext
 from demo.journey import DemoJourney, DemoJourneyError
-from demo.sessions import COOKIE_NAME, DemoSessionError, DemoSessionService
+from demo.sessions import (
+    COOKIE_NAME,
+    LEGACY_COOKIE_NAME,
+    DemoSessionError,
+    DemoSessionService,
+    session_token,
+)
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
@@ -70,6 +76,15 @@ def _service(db: Session = Depends(_demo_db)) -> DemoSessionService:
     )
 
 
+def _session_token(
+    current: str | None = Cookie(None, alias=COOKIE_NAME),
+    legacy: str | None = Cookie(
+        None, alias=LEGACY_COOKIE_NAME, include_in_schema=False
+    ),
+) -> str | None:
+    return session_token(current, legacy)
+
+
 def _require(service: DemoSessionService, token: str | None):
     try:
         return service.require(token)
@@ -129,7 +144,7 @@ def create_session(response: Response, service: DemoSessionService = Depends(_se
 
 @router.get("/sessions/current")
 def current_session(
-    token: str | None = Cookie(None, alias=COOKIE_NAME),
+    token: str | None = Depends(_session_token),
     service: DemoSessionService = Depends(_service),
 ):
     _enabled()
@@ -138,7 +153,7 @@ def current_session(
 
 @router.get("/state")
 def get_state(
-    token: str | None = Cookie(None, alias=COOKIE_NAME),
+    token: str | None = Depends(_session_token),
     service: DemoSessionService = Depends(_service),
 ):
     _enabled()
@@ -149,7 +164,7 @@ def get_state(
 @router.post("/groups/preview")
 def preview_group(
     request: GroupRequest,
-    token: str | None = Cookie(None, alias=COOKIE_NAME),
+    token: str | None = Depends(_session_token),
     service: DemoSessionService = Depends(_service),
 ):
     _enabled()
@@ -165,7 +180,7 @@ def preview_group(
 @router.post("/groups", status_code=status.HTTP_201_CREATED)
 def create_group(
     request: GroupRequest,
-    token: str | None = Cookie(None, alias=COOKIE_NAME),
+    token: str | None = Depends(_session_token),
     service: DemoSessionService = Depends(_service),
 ):
     _enabled()
@@ -183,7 +198,7 @@ def create_group(
 def update_group(
     group_id: str,
     request: GroupRequest,
-    token: str | None = Cookie(None, alias=COOKIE_NAME),
+    token: str | None = Depends(_session_token),
     service: DemoSessionService = Depends(_service),
 ):
     _enabled()
@@ -200,7 +215,7 @@ def update_group(
 @router.post("/schedules", status_code=status.HTTP_201_CREATED)
 def create_schedule(
     request: ScheduleRequest,
-    token: str | None = Cookie(None, alias=COOKIE_NAME),
+    token: str | None = Depends(_session_token),
     service: DemoSessionService = Depends(_service),
 ):
     _enabled()
@@ -214,7 +229,7 @@ def create_schedule(
 @router.post("/backups", status_code=status.HTTP_201_CREATED)
 def create_backup(
     request: BackupRequest,
-    token: str | None = Cookie(None, alias=COOKIE_NAME),
+    token: str | None = Depends(_session_token),
     service: DemoSessionService = Depends(_service),
 ):
     _enabled()
@@ -228,7 +243,7 @@ def create_backup(
 @router.post("/schedules/{schedule_id}/run", status_code=status.HTTP_201_CREATED)
 def run_schedule(
     schedule_id: str,
-    token: str | None = Cookie(None, alias=COOKIE_NAME),
+    token: str | None = Depends(_session_token),
     service: DemoSessionService = Depends(_service),
 ):
     _enabled()
@@ -238,7 +253,7 @@ def run_schedule(
 @router.post("/backups/{backup_id}/retry")
 def retry_backup(
     backup_id: str,
-    token: str | None = Cookie(None, alias=COOKIE_NAME),
+    token: str | None = Depends(_session_token),
     service: DemoSessionService = Depends(_service),
 ):
     _enabled()
@@ -248,7 +263,7 @@ def retry_backup(
 @router.post("/restores", status_code=status.HTTP_201_CREATED)
 def create_restore(
     request: RestoreRequest,
-    token: str | None = Cookie(None, alias=COOKIE_NAME),
+    token: str | None = Depends(_session_token),
     service: DemoSessionService = Depends(_service),
 ):
     _enabled()
@@ -257,7 +272,7 @@ def create_restore(
 
 @router.post("/reset")
 def reset_session(
-    token: str | None = Cookie(None, alias=COOKIE_NAME),
+    token: str | None = Depends(_session_token),
     service: DemoSessionService = Depends(_service),
 ):
     _enabled()
@@ -273,11 +288,14 @@ def reset_session(
 
 @router.delete("/sessions/current", status_code=status.HTTP_204_NO_CONTENT)
 def destroy_session(
-    token: str | None = Cookie(None, alias=COOKIE_NAME),
+    current: str | None = Cookie(None, alias=COOKIE_NAME),
+    legacy: str | None = Cookie(
+        None, alias=LEGACY_COOKIE_NAME, include_in_schema=False
+    ),
     service: DemoSessionService = Depends(_service),
 ):
     _enabled()
-    service.destroy(token)
+    service.destroy(current, legacy)
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
     response.delete_cookie(COOKIE_NAME, path="/api/v1/demo")
     return response

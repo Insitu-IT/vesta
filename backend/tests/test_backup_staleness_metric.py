@@ -1,6 +1,6 @@
 """Per-VM backup-staleness metric (#38).
 
-`collect_gauge_metrics` emits `vnbui_backup_last_success_age_seconds{vm_name,vm_id}`
+`collect_gauge_metrics` emits `vesta_backup_last_success_age_seconds{vm_name,vm_id}`
 = seconds since each VM's last successful backup (age since registration if it
 never succeeded). This is the SMTP-independent signal monitoring/zabbix alerts on
 — the gap that let backups fail silently for months (notify_on_failure needs
@@ -68,7 +68,7 @@ def _backup(db, vm, **kw):
 
 def _age(vm):
     return metrics.REGISTRY.get_sample_value(
-        "vnbui_backup_last_success_age_seconds",
+        "vesta_backup_last_success_age_seconds",
         {"vm_name": vm.name, "vm_id": str(vm.id)},
     )
 

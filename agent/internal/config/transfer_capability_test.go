@@ -6,7 +6,7 @@ import (
 )
 
 func TestKubevirtTransferCapabilityIsProviderSpecific(t *testing.T) {
-	native := (&Config{Provider: "libvirt"}).CapabilityReport()
+	native := (&Config{Provider: "libvirt"}).CapabilityReport(true)
 	if _, found := native["kubevirt_transfer_profiles"]; found {
 		t.Fatal("native advertised KubeVirt wire")
 	}
@@ -16,7 +16,7 @@ func TestKubevirtTransferCapabilityIsProviderSpecific(t *testing.T) {
 	if _, found := native["kubevirt_restore_profiles"]; found {
 		t.Fatal("native advertised KubeVirt selected-disk restore")
 	}
-	pull := (&Config{Provider: "kubevirt"}).CapabilityReport()
+	pull := (&Config{Provider: "kubevirt"}).CapabilityReport(true)
 	restoreProfiles, ok := pull["kubevirt_restore_profiles"].([]string)
 	if !ok || len(restoreProfiles) != 1 || restoreProfiles[0] != models.KubeVirtSelectedDiskRestore {
 		t.Fatal("missing negotiated selected-disk restore profile")

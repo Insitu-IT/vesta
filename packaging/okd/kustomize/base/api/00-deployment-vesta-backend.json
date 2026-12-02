@@ -110,24 +110,12 @@
                 "value": "community"
               },
               {
-                "name": "VNBUI_EDITION",
-                "value": "$(VESTA_EDITION)"
-              },
-              {
                 "name": "VESTA_AUTH_MODE",
                 "value": "single_organization"
               },
               {
-                "name": "VNBUI_AUTH_MODE",
-                "value": "$(VESTA_AUTH_MODE)"
-              },
-              {
                 "name": "VESTA_ENABLED_MODULES",
                 "value": "[]"
-              },
-              {
-                "name": "VNBUI_ENABLED_MODULES",
-                "value": "$(VESTA_ENABLED_MODULES)"
               },
               {
                 "name": "DATABASE_URL",
@@ -155,10 +143,6 @@
                     "key": "VESTA_ENCRYPTION_KEY"
                   }
                 }
-              },
-              {
-                "name": "VNBUI_ENCRYPTION_KEY",
-                "value": "$(VESTA_ENCRYPTION_KEY)"
               },
               {
                 "name": "ORCHESTRATOR_TO_AGENT_KEY",

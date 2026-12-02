@@ -21,7 +21,7 @@ from typing import Optional, Any, Dict
 from datetime import datetime
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy.orm import Session
-from core.vesta_environment import vesta_encryption_key
+from core.vesta_environment import vesta_encryption_key, vesta_env
 from core.installation_config import RESERVED_RECOVERY_SETTINGS, read_configuration
 
 logger = logging.getLogger(__name__)
@@ -242,22 +242,24 @@ class SettingsService:
         if key in RESERVED_RECOVERY_SETTINGS:
             return None
 
-        # 1. Check database (UI-entered values take priority)
         rows = read_configuration(self.db, SettingV3, key)
-        setting = rows[0] if rows else None
-        if setting and setting.value is not None:
+        return self._setting_value(key, rows[0] if rows else None)
+
+    def _setting_value(self, key, setting):
+        definition = self.DEFINITIONS.get(key, {})
+        persisted = setting is not None and setting.value is not None
+        fresh_storage_default = (
+            persisted and key == "storage.path" and setting.source == "default"
+        )
+        if persisted and not fresh_storage_default:
             return self._cast(setting.value, setting.value_type)
 
-        # 2. Check environment variable (fallback for initial config)
-        env_key = f"VNBUI_{key.upper().replace('.', '_')}"
-        env_val = os.getenv(env_key)
+        env_val = vesta_env(key.upper().replace(".", "_"))
         if env_val is not None and env_val != "":
-            return self._cast(
-                env_val, self.DEFINITIONS.get(key, {}).get("type", "string")
-            )
-
-        # 3. Return default
-        return self.DEFINITIONS.get(key, {}).get("default")
+            return self._cast(env_val, definition.get("type", "string"))
+        if fresh_storage_default:
+            return self._cast(setting.value, setting.value_type)
+        return definition.get("default")
 
     def set(
         self, key: str, value: Any, updated_by: str = None, *, commit: bool = True
@@ -400,20 +402,7 @@ class SettingsService:
         if len(set(keys)) != len(keys) or any(k not in self.DEFINITIONS for k in keys):
             raise ValueError("Unknown or duplicate configuration field")
         rows = {row.key: row for row in read_configuration(self.db, SettingV3)}
-        result = {}
-        for key in keys:
-            row = rows.get(key)
-            if row is not None and row.value is not None:
-                result[key] = self._cast(row.value, row.value_type)
-                continue
-            definition = self.DEFINITIONS[key]
-            value = os.getenv(f"VNBUI_{key.upper().replace('.', '_')}")
-            result[key] = (
-                self._cast(value, definition.get("type", "string"))
-                if value is not None and value != ""
-                else definition["default"]
-            )
-        return result
+        return {key: self._setting_value(key, rows.get(key)) for key in keys}
 
     def get_all(self) -> Dict[str, Any]:
         """Get all settings as a dict (for API response)."""

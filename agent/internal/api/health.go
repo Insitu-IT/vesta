@@ -106,6 +106,9 @@ func (h *HealthHandler) Detailed(w http.ResponseWriter, r *http.Request) {
 			activation[key] = value
 		}
 		activation["vm_workload"] = workload
+		if workload == "unavailable" && activation["vm_workload_status"] == "available" {
+			activation["vm_workload_status"] = "connection_unavailable"
+		}
 		result["activation"] = activation
 	}
 	writeJSON(w, http.StatusOK, result)

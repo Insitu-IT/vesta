@@ -16,7 +16,6 @@ import logging
 
 from config import settings
 from core import metrics as prom
-from core.api_lifecycle import add_lifecycle_headers
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +44,8 @@ class DemoPolicyMiddleware(BaseHTTPMiddleware):
                 if limited is not None:
                     return limited
             response = await call_next(request)
-            response.headers["X-Vnbui-Environment"] = "demo"
-            response.headers["X-Vnbui-Simulated"] = "true"
+            response.headers["X-Vesta-Environment"] = "demo"
+            response.headers["X-Vesta-Simulated"] = "true"
             return response
 
         if (
@@ -65,8 +64,8 @@ class DemoPolicyMiddleware(BaseHTTPMiddleware):
                     "simulated": True,
                 },
                 headers={
-                    "X-Vnbui-Environment": "demo",
-                    "X-Vnbui-Simulated": "true",
+                    "X-Vesta-Environment": "demo",
+                    "X-Vesta-Simulated": "true",
                 },
             )
         return await call_next(request)
@@ -82,7 +81,7 @@ class DemoPolicyMiddleware(BaseHTTPMiddleware):
     def _demo_rate_limits(request: Request):
         from database import SessionLocal
         from demo.limits import DemoLimitError, DemoRateLimiter
-        from demo.sessions import COOKIE_NAME
+        from demo.sessions import COOKIE_NAME, LEGACY_COOKIE_NAME, session_token
 
         db = SessionLocal()
         try:
@@ -91,7 +90,10 @@ class DemoPolicyMiddleware(BaseHTTPMiddleware):
             # meaningful peer address (or accept a conservative shared bucket).
             source = request.client.host if request.client else "unknown"
             limiter.check("source", source, settings.demo_source_requests_per_minute)
-            token = request.cookies.get(COOKIE_NAME)
+            token = session_token(
+                request.cookies.get(COOKIE_NAME),
+                request.cookies.get(LEGACY_COOKIE_NAME),
+            )
             if token:
                 limiter.check(
                     "session", token, settings.demo_session_requests_per_minute
@@ -106,8 +108,8 @@ class DemoPolicyMiddleware(BaseHTTPMiddleware):
                 },
                 headers={
                     "Retry-After": str(exc.retry_after or 60),
-                    "X-Vnbui-Environment": "demo",
-                    "X-Vnbui-Simulated": "true",
+                    "X-Vesta-Environment": "demo",
+                    "X-Vesta-Simulated": "true",
                 },
             )
         finally:
@@ -148,6 +150,8 @@ def setup_cors(app):
             "X-Request-ID",
             "Idempotency-Key",
             "Idempotency-Replayed",
+            "X-Vesta-Environment",
+            "X-Vesta-Simulated",
         ],
         max_age=3600,  # Cache preflight requests for 1 hour
     )
@@ -244,7 +248,6 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
 
         # Add request ID to response headers
         response.headers["X-Request-ID"] = request_id
-        add_lifecycle_headers(request, response)
 
         return response
 

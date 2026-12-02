@@ -16,7 +16,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from cryptography.exceptions import InvalidTag
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.agent_scope import provider_name
+from core.agent_scope import provider_name, vm_workload_unavailable
 from core.kubevirt_restore import require_restore_capability
 from core.s3_ownership import StorageOwnershipError, storage_identity
 from core.settings_service import SettingsService
@@ -614,15 +614,22 @@ def load_point(db, trust, backup_id):
     return cfg, point, bundle, wrapped
 
 
-def compatible_destination(db, agent, provider, bundle):
+def compatible_destination(db, agent, provider, bundle, *, _receipt_only=False):
     if (
         agent.status != "online"
         or provider_name(agent) != provider
-        or (agent.capabilities or {}).get("s3_recovery_restore") is not True
+        or (
+            not _receipt_only
+            and (
+                vm_workload_unavailable(agent.capabilities or {})
+                or (agent.capabilities or {}).get("s3_recovery_restore") is not True
+            )
+        )
     ):
         _fail("An online enrolled destination with S3 recovery support is required")
     if provider == "kubevirt":
-        require_restore_capability(agent, bundle)
+        if not _receipt_only:
+            require_restore_capability(agent, bundle)
         namespaces = (agent.capabilities or {}).get("s3_recovery_restore_namespaces")
         if namespaces is None:
             namespaces = ((agent.metrics or {}).get("scope") or {}).get(
@@ -646,6 +653,7 @@ def destination(
     *,
     lock=False,
     check_existing=True,
+    _receipt_only=False,
 ):
     query = db.query(Agent).filter_by(id=agent_id, org_id=org_id).populate_existing()
     if lock:
@@ -653,7 +661,9 @@ def destination(
     agent = query.one_or_none()
     if agent is None:
         _fail("Destination agent is unavailable")
-    namespaces = compatible_destination(db, agent, provider, bundle)
+    namespaces = compatible_destination(
+        db, agent, provider, bundle, _receipt_only=_receipt_only
+    )
     if target is not None:
         candidate = db.query(VM).filter_by(
             org_id=org_id,

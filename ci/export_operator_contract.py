@@ -67,12 +67,12 @@ def generate_schema(profile_name="community"):
     # Installed-module topology is explicit. Schema inspection must never run
     # the lifespan, migrations, reconciliation or customer startup routines.
     profile = {
-        "VNBUI_ARTIFACT_EDITION": "commercial" if commercial else "community",
-        "VNBUI_EDITION": "commercial" if commercial else "community",
-        "VNBUI_AUTH_MODE": (
+        "VESTA_ARTIFACT_EDITION": "commercial" if commercial else "community",
+        "VESTA_EDITION": "commercial" if commercial else "community",
+        "VESTA_AUTH_MODE": (
             "multi_organization" if commercial else "single_organization"
         ),
-        "VNBUI_ENABLED_MODULES": json.dumps(modules),
+        "VESTA_ENABLED_MODULES": json.dumps(modules),
         "DEMO_MODE": "false",
     }
     # This script can run outside the checkout with only backend/agent on

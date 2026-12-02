@@ -65,6 +65,7 @@ def specimen(monkeypatch):
         "backup",
         "vm",
         "agent",
+        "vm_unavailable",
         "target",
     ],
 )
@@ -86,6 +87,8 @@ def test_locked_restore_admission(monkeypatch, refusal):
         rows[VM] = None
     elif refusal == "agent":
         rows[Agent].status = "offline"
+    elif refusal == "vm_unavailable":
+        rows[Agent].capabilities = {"vm_workload_available": False}
     elif refusal == "target":
         rows[Restore].target_vm_id = "foreign"
     if refusal == "none":
@@ -221,6 +224,93 @@ async def test_restore_monitor_drain_closes_session_without_remote_rollback(
     db.commit.assert_called_once()
     transport.aclose.assert_awaited_once()
     assert rows[Restore].status == "running"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scenario",
+    ["legacy", "managed", "changed_plan", "changed_peer", "revoked_actor", "wrong_id"],
+)
+async def test_accepted_catalog_restore_polls_during_vm_outage(monkeypatch, scenario):
+    from core import native_restore
+
+    db, rows, (restore_id, org, actor) = specimen(monkeypatch)
+    restore = rows[Restore]
+    restore.id, restore.status, restore.progress = restore_id, "running", 25
+    rows[Agent].capabilities = {"provider": "libvirt", "vm_workload_available": False}
+    if scenario in {"managed", "changed_plan"}:
+        restore.kubevirt_plan = None
+        restore.native_plan = {
+            "restore_id": restore_id,
+            "org_id": org,
+            "agent_id": rows[Agent].id,
+            "target": {"vm_name": "new-vm"},
+        }
+    monkeypatch.setattr(module, "SessionLocal", lambda: db)
+    monkeypatch.setattr(
+        native_restore,
+        "hydrate_request",
+        MagicMock(side_effect=AssertionError("key read")),
+    )
+    owner = module.RestoreExecutor()
+    bind_transport(owner, monkeypatch)
+    post = AsyncMock(side_effect=AssertionError("restore resubmitted"))
+    owner.http_client.post = post
+    request = httpx.Request("GET", f"https://fixture/api/restores/{restore_id}")
+    calls = 0
+
+    async def get(peer, path, *, headers):
+        nonlocal calls
+        calls += 1
+        assert peer == PEER and path == request.url.path
+        assert headers["X-Vesta-Agent-ID"] == PEER.agent_id
+        if scenario == "legacy" and calls == 1:
+            return httpx.Response(503, request=request)
+        if scenario == "changed_plan":
+            restore.native_plan["target"]["vm_name"] = "other-vm"
+        elif scenario == "changed_peer":
+            monkeypatch.setattr(owner, "_agent_peer", lambda *_: None)
+        elif scenario == "revoked_actor":
+            rows[User].role = "viewer"
+        return httpx.Response(
+            200,
+            request=request,
+            json={
+                "restore_id": "different-job" if scenario == "wrong_id" else restore_id,
+                "status": (
+                    "cleanup_required"
+                    if scenario in {"managed", "changed_plan"}
+                    else "completed"
+                ),
+                "progress_percent": 100,
+            },
+        )
+
+    owner.http_client.get = AsyncMock(side_effect=get)
+    original_sleep = asyncio.sleep
+
+    async def tick(_):
+        await original_sleep(0)
+
+    monkeypatch.setattr(module.asyncio, "sleep", tick)
+    try:
+        if scenario == "managed":
+            assert await owner.execute_restore(restore_id, org, actor) is None
+            await asyncio.wait_for(owner.monitoring_tasks[restore_id], 5)
+        else:
+            await asyncio.wait_for(
+                owner.monitor_restore(restore_id, PEER, org, actor), 5
+            )
+        assert calls == (2 if scenario == "legacy" else 1)
+        assert restore.status == {
+            "legacy": "completed",
+            "managed": "cleanup_required",
+        }.get(scenario, "running")
+        assert restore.progress == (100 if scenario in {"legacy", "managed"} else 25)
+        post.assert_not_awaited()
+        native_restore.hydrate_request.assert_not_called()
+    finally:
+        await owner.cleanup()
 
 
 @pytest.mark.asyncio

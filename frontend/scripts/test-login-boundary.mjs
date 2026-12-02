@@ -1,5 +1,5 @@
 import {enumLabel, storageCapacity} from '../src/utils/status-labels.js';
-import {agentProvider, selectedNamespaces} from '../src/utils/agent-scope.js';
+import * as agentScope from '../src/utils/agent-scope.js';
 // No browser/dependency download: run the real service and rendered login method.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -70,7 +70,7 @@ await updateService.connectWebSocket();
 assert.equal(wire.length, 0, 'Inactive transport never connects before authenticated startup');
 await updateService.initialize();
 assert.equal(updateService.connectionMode, 'websocket');
-assert.deepEqual(JSON.parse(JSON.stringify(wire)), [{url: 'wss://example.invalid/ws', protocols: ['vnbui', 'bearer.fixture-socket-credential']}]);
+assert.deepEqual(JSON.parse(JSON.stringify(wire)), [{url: 'wss://example.invalid/ws', protocols: ['vesta', 'bearer.fixture-socket-credential']}]);
 const logged = [];
 const oldError = console.error, oldLog = console.log;
 console.error = (...args) => logged.push(args);
@@ -102,7 +102,7 @@ const loginCalls = [];
 const modules = {
     './services/authenticated-startup.js': {startAuthenticatedServices: async () => {}},
     './utils/status-labels.js': {enumLabel: (value, domain) => enumLabel(value, domain, context.window.t), storageCapacity},
-    './utils/agent-scope.js': {agentProvider, selectedNamespaces},
+    './utils/agent-scope.js': agentScope,
     './components/licensing.js': {refreshLicenseBanner() {}, renderLicenseSummary() {}, LicensingPanel: class {}},
     './services/licensing.service.js': {licensingService: {}},
     './utils/backup-guidance.js': {bindBackupGuidance() {}, loadBackupGuidance() {}, renderBackupGuidance() {}},

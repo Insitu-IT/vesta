@@ -1,5 +1,5 @@
 // Use the edition selected by the build. Unbundled source defaults to Community.
-export const ARTIFACT_EDITION = typeof __VNBUI_COMMERCIAL_UI__ !== 'undefined' && __VNBUI_COMMERCIAL_UI__ ? 'commercial' : 'community';
+export const ARTIFACT_EDITION = typeof __VESTA_COMMERCIAL_UI__ !== 'undefined' && __VESTA_COMMERCIAL_UI__ ? 'commercial' : 'community';
 
 export function validateBootstrap(value, artifactEdition = ARTIFACT_EDITION) {
     if (value?.schema_version !== 1 || !['community', 'commercial'].includes(value.edition) || !['single_organization', 'multi_organization'].includes(value.auth_mode) || typeof value.login_methods?.password !== 'boolean' || typeof value.login_methods?.oidc !== 'boolean' || (!value.login_methods.password && !value.login_methods.oidc)) throw new Error('Invalid installation bootstrap');

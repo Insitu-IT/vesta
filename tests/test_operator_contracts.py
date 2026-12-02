@@ -299,12 +299,6 @@ def test_activity_deep_page_and_deterministic_ties(monkeypatch):
         module.get_activity(skip=145, limit=10, db=db, current_user=None)
     )
     assert len(result["activities"]) == 5 and result["has_more"] is False
-    alias = asyncio.run(
-        module.get_unified_activity_deprecated(
-            skip=110, limit=10, db=db, current_user=None
-        )
-    )
-    assert len(alias["activities"]) == 10
 
 
 def test_real_settings_route_keeps_authorization_before_decode(monkeypatch):
@@ -420,7 +414,7 @@ def test_browser_and_demo_protocols_are_not_described_as_bearer():
         return {}
 
     @app.get("/api/v1/demo/state")
-    async def state(token: str | None = Cookie(None, alias="vnbui_demo_session")):
+    async def state(token: str | None = Cookie(None, alias="vesta_demo_session")):
         return {}
 
     install_operator_contracts(app, DEFINITIONS, SECRETS)
@@ -432,6 +426,15 @@ def test_browser_and_demo_protocols_are_not_described_as_bearer():
     assert schema["paths"]["/api/v1/demo/state"]["get"]["security"] == [
         {"DemoSession": []}
     ]
+    assert schema["components"]["securitySchemes"]["DemoSession"]["name"] == (
+        "vesta_demo_session"
+    )
+    limited = schema["paths"]["/api/v1/demo/state"]["get"]["responses"]["429"]
+    assert set(limited["headers"]) == {
+        "Retry-After",
+        "X-Vesta-Environment",
+        "X-Vesta-Simulated",
+    }
 
 
 @pytest.mark.parametrize("require_mtls", [False, True])

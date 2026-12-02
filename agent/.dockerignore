@@ -1,0 +1,9 @@
+/bin/
+/vnbui-agent
+/vnbui-restore
+/vesta-agent
+/vesta-restore
+/vnbui_agent/
+/vesta_agent/
+/pyproject.toml
+/poetry.lock

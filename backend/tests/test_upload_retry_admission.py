@@ -1,4 +1,4 @@
-"""Manual admission/hold evidence only; no affirmative upload claim."""
+"""Classify retained upload custody without granting replay authority."""
 
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from core.upload_retry import record_retry_hold, retry_boundary
+from core.upload_retry import retry_boundary
 from models import Agent, Backup, Organization, S3Publication, User, VM
 
 
@@ -57,59 +57,6 @@ def test_retry_does_not_confuse_first_upload_and_uncertain_resend(state, claim, 
             )
         )
     assert retry_boundary(SimpleNamespace(status=state), claim) == reason
-
-
-@pytest.mark.parametrize("failure", [None, "flush", "commit"])
-def test_retry_audit_is_separate_from_initiator_and_atomic(failure):
-    caller = SimpleNamespace(id="caller", is_active=True, role="operator")
-    original = SimpleNamespace(id="original", is_active=True, role="admin")
-    backup = SimpleNamespace(
-        id="backup", vm_id="vm", initiating_user_id="original", status="upload_failed"
-    )
-    rows = {
-        Organization: SimpleNamespace(enabled=True),
-        Backup: backup,
-        VM: SimpleNamespace(agent_id="agent", inventory_present=True),
-        Agent: SimpleNamespace(status="online"),
-        S3Publication: None,
-    }
-    db = Mock()
-
-    def query(model):
-        q = Mock()
-
-        def filter_by(**fields):
-            row = (
-                (caller if fields["id"] == "caller" else original)
-                if model is User
-                else rows[model]
-            )
-            q.populate_existing.return_value.with_for_update.return_value.one_or_none.return_value = (
-                row
-            )
-            return q
-
-        q.filter_by.side_effect = filter_by
-        return q
-
-    db.query.side_effect = query
-    if failure:
-        getattr(db, failure).side_effect = RuntimeError("injected")
-        with pytest.raises(RuntimeError):
-            record_retry_hold(db, "backup", "org", "caller")
-        db.rollback.assert_called_once()
-    else:
-        assert (
-            record_retry_hold(db, "backup", "org", "caller")
-            == "committed_upload_plan_required"
-        )
-        db.commit.assert_called_once()
-        db.rollback.assert_not_called()
-    audit = db.add.call_args.args[0]
-    assert audit.user_id == "caller"
-    assert audit.details["initiating_user_id"] == "original"
-    assert audit.details["retry_caller_id"] == "caller"
-    assert backup.initiating_user_id == "original" and backup.status == "upload_failed"
 
 
 @pytest.mark.parametrize("failure", [None, "commit"])

@@ -8,9 +8,12 @@ tools, and the configuration example at `/etc/vesta/agent.env.example`.
 The agent is initially disabled. Write `/etc/vesta/agent.env` with the
 site settings before running `systemctl enable --now vesta-agent`.
 New installations store their default key, backup and restore directories
-under `/var/lib/vesta`. Optional file logs use `/var/log/vesta/agent.log`.
+under `/var/lib/vesta`. The unit defaults to automatic workload detection.
+Managed file backups require locally declared file sets in
+`/etc/vesta/file-backups.json`. VM protection requires a usable libvirt
+QEMU socket and the supported runtime packages. Optional file logs use `/var/log/vesta/agent.log`.
 
-## Upgrade from the previous RPM name
+## Upgrade an existing agent
 
 Install the new `vesta-agent` RPM with DNF. In the same transaction DNF
 replaces the previous agent RPM. The agent keeps the existing
@@ -22,6 +25,20 @@ the old binary or service. Continue administering the new unit with
 `systemctl status vesta-agent` and read its logs with
 `journalctl -u vesta-agent`. Existing journal entries remain under the
 former unit.
+
+The unified package replaces the former `vesta-agent-files` package and
+preserves its account, file configuration, credential, certificate journal and
+file job state paths. Upgrades retain the previous default workload. To select
+the new automatic behavior on an upgraded host, set `VESTA_WORKLOADS=auto` in
+`/etc/vesta/agent.env`.
+
+A fresh install waits for the libvirt QEMU socket when it is already being
+started. Enable the socket on hosts that protect VMs. Upgrades from a native
+VM package also retain the previous automatic socket startup through
+`/etc/systemd/system/vesta-agent.service.d/11-native-socket.conf`. When
+intentionally converting such a host to file-only protection, remove that
+drop-in and run `systemctl daemon-reload`. Apply the new workload mode at
+the next planned service restart.
 
 The agent's active and enabled states carry over independently.
 When an existing optional native staging broker is configured, the
@@ -37,9 +54,8 @@ and journals. See [installation and recovery](README.customer.md).
 ## Remove
 
 `dnf remove vesta-agent` disables and stops the packaged services, removes
-the packaged code and templates, and deletes the new default registration
-key at `/var/lib/vesta/agent.key`. Site configuration, service identities,
-backup files and journals remain available for recovery. Review credential
+the packaged code and templates. Site configuration, service identities,
+enrollment keys, backup files and journals remain available for recovery. Review credential
 and backup retention separately according to your site's policy.
 
 ## Verify package lifecycle

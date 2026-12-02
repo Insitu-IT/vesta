@@ -50,7 +50,7 @@ def test_instantaneous_cpu_does_not_degrade_agent():
 
 def _reason_value(reason):
     return metrics.REGISTRY.get_sample_value(
-        "vnbui_agents_degraded_by_reason", {"reason": reason}
+        "vesta_agents_degraded_by_reason", {"reason": reason}
     )
 
 
@@ -97,30 +97,31 @@ def test_collector_emits_explicit_zeros_and_counts_multiple_reasons(
 
     metrics.collect_gauge_metrics()
 
-    assert metrics.REGISTRY.get_sample_value("vnbui_agents_degraded") == 2
+    assert metrics.REGISTRY.get_sample_value("vesta_agents_degraded") == 2
     assert _reason_value("storage_low") == 2
     assert _reason_value("libvirt_unavailable") == 1
     assert _reason_value("load_high") == 0
     assert all(_reason_value(reason) is not None for reason in HEALTH_REASONS)
 
 
-def test_vesta_metric_aliases_include_product_info_and_operational_values():
+def test_metrics_expose_only_vesta_product_names():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
     from prometheus_client.parser import text_string_to_metric_families
+    from routers.public import router
+
+    app = FastAPI()
+    app.include_router(router)
+    response = TestClient(app).get("/metrics")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/plain")
+    assert "vnbui" not in response.text.lower()
 
     samples = {
-        (sample.name, tuple(sorted(sample.labels.items()))): sample.value
-        for family in text_string_to_metric_families(metrics.get_metrics().decode())
+        sample.name: sample.value
+        for family in text_string_to_metric_families(response.text)
         for sample in family.samples
     }
-    for name in ("info", "agents_online"):
-        old = {
-            labels: value
-            for (metric, labels), value in samples.items()
-            if metric == "vnbui_" + name
-        }
-        current = {
-            labels: value
-            for (metric, labels), value in samples.items()
-            if metric == "vesta_" + name
-        }
-        assert old and current == old
+    assert samples["vesta_info"] == 1
+    assert "vesta_agents_online" in samples
+    assert "vesta_backup_duration_seconds_count" in samples

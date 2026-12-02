@@ -1,13 +1,9 @@
-# Managed Linux file backup packages
+# Managed Linux file backups
 
-Install `vesta-agent-files` on Linux hosts that only protect directories. Install
-`vesta-agent` on KVM hosts. The KVM package protects VMs by default and accepts
-`VESTA_WORKLOADS=vm,files` in `/etc/vesta/agent.env` to add local directory sets.
-Both packages install the `vesta-agent` service and the `vesta-restore` command.
-On mixed hosts, file backups remain available while libvirt is down. Restart
-the agent after restoring libvirt if VM availability stays unavailable.
-
-Copy `/etc/vesta/agent.env.example` to `/etc/vesta/agent.env` with owner-only
+Install the `vesta-agent` RPM for your Enterprise Linux major version.
+The agent can enroll before any file sets are configured. It backs up only
+directories declared in `/etc/vesta/file-backups.json`. For a file-only host,
+copy `/etc/vesta/agent-files.env.example` to `/etc/vesta/agent.env` with owner-only
 permissions. Set the Vesta URL, scoped registration key and orchestrator key.
 File backup requires verified HTTPS, a client certificate for traffic in each
 direction, API-key validation and heartbeat. Configure the CA that issued the

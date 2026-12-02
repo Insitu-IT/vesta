@@ -138,7 +138,7 @@ func (e *Executor) verifyTransactionSourceObservation(ctx context.Context, r *mo
 		if err != nil {
 			return observationFault("parent_tracker", err)
 		}
-		if string(tracker.GetUID()) != parent.TrackerUID || tracker.GetDeletionTimestamp() != nil || tracker.GetAnnotations()["vnbui.insitu/vm-uid"] != s.VMUID {
+		if string(tracker.GetUID()) != parent.TrackerUID || tracker.GetDeletionTimestamp() != nil || !kvtypes.MatchesOwnershipAnnotations(tracker, map[string]string{"vm-uid": s.VMUID}) {
 			return fault("admission", "parent_tracker_identity_changed", "refused")
 		}
 		source, _, _ := unstructured.NestedString(tracker.Object, "spec", "source", "name")

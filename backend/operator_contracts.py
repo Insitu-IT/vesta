@@ -6,8 +6,9 @@ explicit, and the exported inventory does not count opaque objects as typed.
 
 from copy import deepcopy
 
+from demo.sessions import COOKIE_NAME
+
 from fastapi.routing import APIRoute
-from core.api_lifecycle import describe_lifecycle
 from operator_schema_inventory import response_inventory
 
 
@@ -312,7 +313,7 @@ def apply_contracts(document, routes, definitions, secrets, *, require_mtls=Fals
             "DemoSession": {
                 "type": "apiKey",
                 "in": "cookie",
-                "name": "vnbui_demo_session",
+                "name": COOKIE_NAME,
             },
             "OIDCState": {"type": "apiKey", "in": "cookie", "name": "oidc_state"},
             "OIDCPKCE": {"type": "apiKey", "in": "cookie", "name": "oidc_pkce"},
@@ -712,11 +713,6 @@ def apply_contracts(document, routes, definitions, secrets, *, require_mtls=Fals
             "created_at descending, source descending, id descending",
             "offset",
         ),
-        "/api/v1/activity/unified": (
-            page(activity_item, "activities"),
-            "created_at descending, source descending, id descending",
-            "offset",
-        ),
         "/api/v1/backups": (
             page(backup_item),
             "created_at descending; equal timestamps have no specified tie order",
@@ -988,7 +984,7 @@ def apply_contracts(document, routes, definitions, secrets, *, require_mtls=Fals
     apply_error_contracts(document, routes)
     # The poll feed carries invalidations; producer-specific payload keys are
     # intentionally extensible and require authoritative state resynchronization.
-    for name in ("LegacyRealtimeEvent", "CursorRealtimeEvent", "RealtimePage"):
+    for name in ("CursorRealtimeEvent", "RealtimePage"):
         schema = document.get("components", {}).get("schemas", {}).get(name)
         if schema is not None:
             schema["additionalProperties"] = False
@@ -1006,7 +1002,19 @@ def apply_contracts(document, routes, definitions, secrets, *, require_mtls=Fals
                     }
                 )
     document["x-operator-contract-version"] = 1
-    describe_lifecycle(document)
+    updates = document["paths"].get("/api/v1/updates", {}).get("get", {})
+    for parameter in updates.get("parameters", ()):
+        if parameter["in"] == "query" and parameter["name"] == "contract":
+            parameter["required"] = True
+            parameter["schema"] = {"type": "integer", "const": 2}
+    for path, methods in document["paths"].items():
+        if path.startswith("/api/v1/demo/"):
+            for operation in methods.values():
+                if isinstance(operation, dict) and "operationId" in operation:
+                    operation["x-vesta-availability"] = {
+                        "profile": "demo",
+                        "disabled_status": 404,
+                    }
     document["x-response-schema-inventory"] = response_inventory(document)
     return document
 

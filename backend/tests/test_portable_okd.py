@@ -263,7 +263,7 @@ def test_agent_has_bounded_rbac_and_durable_custody(config):
     env = {v["name"]: v.get("value") for v in agent["env"]}
     assert env["KUBEVIRT_RESTORE_IMAGE"] == config["images"]["agent"]
     assert env["KUBE_NAMESPACE"] == config["vm_namespace"]
-    assert env["KEY_FILE_PATH"].startswith("/var/lib/vnbui/")
+    assert env["KEY_FILE_PATH"].startswith("/var/lib/vesta/")
     assert agent["securityContext"]["readOnlyRootFilesystem"] is True
 
 
@@ -344,13 +344,14 @@ def test_mtls_mode_mounts_separate_peer_identities_and_trust(config, tmp_path):
     assert backend_env["ORCHESTRATOR_CLIENT_CERT"] == "/client-tls/tls.crt"
     assert agent_env["TLS_CA_FILE"] == "/trust/ca.crt"
     assert agent_env["TLS_CLIENT_CA_FILE"] == "/client-ca/ca.crt"
-    assert agent_env["CALLBACK_CLIENT_CERT_FILE"] == "/var/lib/vnbui/certs/agent.crt"
-    assert agent_env["CALLBACK_CLIENT_KEY_FILE"] == "/var/lib/vnbui/certs/agent.key"
+    assert agent_env["CALLBACK_CLIENT_CERT_FILE"] == "/var/lib/vesta/certs/agent.crt"
+    assert agent_env["CALLBACK_CLIENT_KEY_FILE"] == "/var/lib/vesta/certs/agent.key"
     assert agent_env["TLS_CERT_FILE"] == "/tls/tls.crt"
-    assert agent_pod["containers"][0]["readinessProbe"]["exec"]["command"] == [
-        "/vnbui-agent",
-        "-probe-ready",
-    ]
+    for probe in ("livenessProbe", "readinessProbe"):
+        assert agent_pod["containers"][0][probe]["exec"]["command"] == [
+            "/vesta-agent",
+            "-probe-ready",
+        ]
     for pod, expected in (
         (backend_pod, {"backend-peer-ca", "backend-peer-keypair"}),
         (agent_pod, {"agent-peer-ca"}),
@@ -630,12 +631,7 @@ def test_installed_profile_defaults_and_explicit_commercial(config):
             "billing_api",
             "multi_tenancy",
         ]
-        names = list(values)
-        for setting in ("EDITION", "AUTH_MODE", "ENABLED_MODULES"):
-            canonical = f"VESTA_{setting}"
-            legacy = f"VNBUI_{setting}"
-            assert values[legacy] == f"$({canonical})"
-            assert names.index(legacy) == names.index(canonical) + 1
+        assert not any(name.startswith("VNBUI_") for name in values)
 
 
 @pytest.mark.parametrize(

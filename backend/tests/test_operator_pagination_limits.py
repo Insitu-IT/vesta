@@ -29,7 +29,6 @@ def client(db_session):
     "path",
     [
         "/api/v1/activity",
-        "/api/v1/activity/unified",
         "/api/v1/backups",
         "/api/v1/restores",
     ],
@@ -44,7 +43,6 @@ def test_oversized_page_limit_clamps_without_changing_success_contract(client, p
     "path",
     [
         "/api/v1/activity",
-        "/api/v1/activity/unified",
         "/api/v1/backups",
         "/api/v1/restores",
     ],

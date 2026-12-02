@@ -54,3 +54,32 @@ test('KubeVirt detail renders the heartbeat namespace-to-PVC map safely in both 
         }
     }
 });
+
+test('Agents storage uses the reported role and preserves legacy provider handling', async () => {
+    const server = await createServer({configFile: false, root: new URL('..', import.meta.url).pathname, server: {middlewareMode: true, hmr: false}, appType: 'custom'});
+    const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    globalThis.window = {t: key => key};
+    try {
+        const {AgentsPage} = await server.ssrLoadModule('/src/pages/agents.js');
+        const page = new AgentsPage();
+        const GiB = 1024 ** 3;
+        const storage = (provider, role, free = 8 * GiB, total = 16 * GiB) => page.renderAgentStorage({
+            status: 'online',
+            capabilities: {provider},
+            metrics: {storage_role: role, backup_storage_free_bytes: free, backup_storage_total_bytes: total},
+        });
+        for (const html of [storage('none', 'journal'), storage('none'), storage('kubevirt'), storage('libvirt', 'journal')]) {
+            assert.match(html, /experience\.journal_space/);
+            assert.doesNotMatch(html, /text-warning/);
+        }
+        for (const html of [storage('libvirt', 'native_capture'), storage('libvirt'), storage('none', 'native_capture')]) {
+            assert.match(html, /experience\.capture_space/);
+            assert.match(html, /text-warning/);
+        }
+        assert.match(storage('none', 'journal', 1 * GiB), /text-warning/);
+        assert.match(storage('none', 'journal', null), /experience\.capacity_unknown/);
+    } finally {
+        await server.close();
+        if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow); else delete globalThis.window;
+    }
+});

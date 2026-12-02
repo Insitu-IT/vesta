@@ -4,10 +4,14 @@ Password Validation
 Validates passwords against configurable rules from settings.
 """
 
-import re
 from typing import Tuple, List
 from sqlalchemy.orm import Session
 
+from vesta_password_policy import (
+    DEFAULT_PASSWORD_MIN_LENGTH,
+    DEFAULT_REQUIRE_PASSWORD_COMPLEXITY,
+    password_rule_errors,
+)
 from .settings_reader import get_setting
 
 
@@ -22,30 +26,23 @@ def validate_password(password: str, db: Session = None) -> Tuple[bool, List[str
     Returns:
         Tuple of (is_valid, list_of_errors)
     """
-    errors = []
+    min_length, require_complexity = _configured_policy(db)
+    errors = password_rule_errors(password, min_length, require_complexity)
+    return not errors, errors
 
-    # Get configuration from settings
-    min_length = get_setting("security", "password_min_length", 8, "integer", db)
-    require_complexity = get_setting(
-        "security", "require_password_complexity", True, "boolean", db
+
+def _configured_policy(db):
+    min_length = get_setting(
+        "security", "password_min_length", DEFAULT_PASSWORD_MIN_LENGTH, "integer", db
     )
-
-    # Check minimum length
-    if len(password) < min_length:
-        errors.append(f"Password must be at least {min_length} characters long")
-
-    # Check complexity if required
-    if require_complexity:
-        if not re.search(r"[a-z]", password):
-            errors.append("Password must contain at least one lowercase letter")
-        if not re.search(r"[A-Z]", password):
-            errors.append("Password must contain at least one uppercase letter")
-        if not re.search(r"\d", password):
-            errors.append("Password must contain at least one number")
-        if not re.search(r'[!@#$%^&*(),.?":{}|<>]', password):
-            errors.append("Password must contain at least one special character")
-
-    return (len(errors) == 0, errors)
+    require_complexity = get_setting(
+        "security",
+        "require_password_complexity",
+        DEFAULT_REQUIRE_PASSWORD_COMPLEXITY,
+        "boolean",
+        db,
+    )
+    return min_length, require_complexity
 
 
 def get_password_requirements(db: Session = None) -> dict:
@@ -58,10 +55,7 @@ def get_password_requirements(db: Session = None) -> dict:
     Returns:
         Dictionary describing password requirements
     """
-    min_length = get_setting("security", "password_min_length", 8, "integer", db)
-    require_complexity = get_setting(
-        "security", "require_password_complexity", True, "boolean", db
-    )
+    min_length, require_complexity = _configured_policy(db)
 
     requirements = {
         "min_length": min_length,

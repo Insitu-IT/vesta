@@ -223,6 +223,28 @@ module.exports = async function customerExperience(browser, baseURL, results) {
             assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'health must not overflow');
             await page.screenshot({path: path.join(results, name + '-health.png')});
             const writesBeforeLogin = writes.length;
+            if (width >= 1440) {
+                await page.evaluate(() => window.vnbui.navigateTo('backups'));
+                await page.locator('#backups-table-body').waitFor();
+                const menu = page.locator('header .dropdown').filter({has: page.locator('#profile-btn')});
+                await menu.locator('[data-bs-toggle="dropdown"]').click();
+                const language = lang === 'en' ? 'he' : 'en';
+                const label = language === 'he' ? 'עברית' : 'English';
+                const item = menu.getByText(label, {exact: true});
+                await item.evaluate(element => {
+                    element.addEventListener('click', event => {
+                        window.localeClickTrusted = event.isTrusted;
+                    }, {once: true});
+                });
+                await item.click();
+                await page.waitForFunction(lang => document.documentElement.lang === lang, language);
+                assert.equal(await page.evaluate(() => window.localeClickTrusted), true);
+                assert.equal(new URL(page.url()).hash, '#backups');
+                await page.locator('#backups-table-body').waitFor();
+                await menu.locator('[data-bs-toggle="dropdown"]').click();
+                await menu.getByText(lang === 'he' ? 'עברית' : 'English', {exact: true}).click();
+                await page.waitForFunction(lang => document.documentElement.lang === lang, lang);
+            }
             await page.evaluate(() => sessionStorage.removeItem('auth_token'));
             await page.goto(`${baseURL}/login`);
             await page.locator('#login-form').waitFor();

@@ -27,6 +27,11 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy.orm import Session
 
+from vesta_password_policy import (
+    DEFAULT_PASSWORD_MIN_LENGTH,
+    DEFAULT_REQUIRE_PASSWORD_COMPLEXITY,
+)
+
 logger = logging.getLogger(__name__)
 
 # Cache TTL in seconds
@@ -112,8 +117,8 @@ DEFAULTS = {
     ("notifications", "notify_agent_offline"): True,
     # Security
     ("security", "session_timeout_minutes"): 60,
-    ("security", "password_min_length"): 8,
-    ("security", "require_password_complexity"): True,
+    ("security", "password_min_length"): DEFAULT_PASSWORD_MIN_LENGTH,
+    ("security", "require_password_complexity"): DEFAULT_REQUIRE_PASSWORD_COMPLEXITY,
     ("security", "force_password_change"): False,
     ("security", "max_login_attempts"): 5,
     ("security", "audit_logging"): True,

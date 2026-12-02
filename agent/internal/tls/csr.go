@@ -43,7 +43,7 @@ func (m *Manager) GenerateCSR(hostname string) ([]byte, error) {
 	template := &x509.CertificateRequest{
 		Subject: pkix.Name{
 			CommonName:   hostname,
-			Organization: []string{"vnbui-agent"},
+			Organization: []string{"vesta-agent"},
 		},
 	}
 

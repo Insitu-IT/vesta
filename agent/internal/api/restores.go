@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"sort"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -101,49 +100,4 @@ func (h *RestoreHandler) GetRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, progress)
-}
-
-// StreamProgress handles GET /api/restores/{id}/stream — SSE endpoint.
-func (h *RestoreHandler) StreamProgress(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		http.Error(w, "streaming not supported", http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
-
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-r.Context().Done():
-			return
-		case <-ticker.C:
-			progress := h.executor.GetProgress(id)
-			if progress == nil {
-				fmt.Fprintf(w, "data: {\"error\": \"not found\"}\n\n")
-				flusher.Flush()
-				return
-			}
-
-			data, _ := json.Marshal(progress)
-			fmt.Fprintf(w, "data: %s\n\n", data)
-			flusher.Flush()
-
-			if progress.Status == models.TaskStatusCompleted ||
-				progress.Status == models.TaskStatusFailed ||
-				progress.Status == models.TaskStatus("cleanup_required") ||
-				progress.Status == models.TaskStatusCancelled {
-				return
-			}
-		}
-	}
 }

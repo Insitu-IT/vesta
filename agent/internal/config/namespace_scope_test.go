@@ -98,8 +98,8 @@ func TestUnconfiguredSourceScopeNeverAllowsAnyNamespace(t *testing.T) {
 	}
 }
 func TestProviderCaptureCapabilityRoles(t *testing.T) {
-	native := (&Config{Provider: "libvirt"}).CapabilityReport()
-	pull := (&Config{Provider: "kubevirt"}).CapabilityReport()
+	native := (&Config{Provider: "libvirt"}).CapabilityReport(true)
+	pull := (&Config{Provider: "kubevirt"}).CapabilityReport(true)
 	if native["stream_through"] != false || native["local_output"] != true || native["backup_method"] != "native_push" {
 		t.Fatal("native staged capture mislabeled", native)
 	}

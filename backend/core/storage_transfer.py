@@ -2,10 +2,30 @@
 
 import os
 
+from core.agent_scope import vm_workload_unavailable
 from core.s3_ownership import StorageOwnershipError
 from core.storage_wire import TRANSFER_PROFILE_32
 
 CAPABILITY = "kubevirt_transfer_profiles"
+VM_OFFERS = {
+    "backup_method",
+    "incremental",
+    "stream_through",
+    "local_output",
+    "s3_recovery_restore",
+    "s3_recovery_restore_namespaces",
+    CAPABILITY,
+    "kubevirt_native_disk_profiles",
+    "kubevirt_restore_profiles",
+}
+HEARTBEAT_FIELDS = VM_OFFERS | {
+    "vm_workload_status",
+    "vm_workload_available",
+    "file_workload_status",
+    "managed_file_sets",
+    "managed_file_storage",
+    "storage_admission_used_percent",
+}
 
 
 def select_transfer_profile(agent):
@@ -35,14 +55,20 @@ def select_transfer_profile(agent):
 
 
 def refreshed_capabilities(previous, reported):
-    # Heartbeats used to merge all keys. A downgrade must not retain an
-    # advertisement that the current binary no longer sends or understands.
-    result = dict(previous or {})
-    result.pop(CAPABILITY, None)
-    result.pop("managed_file_sets", None)
-    result.pop("managed_file_storage", None)
-    result.pop("kubevirt_native_disk_profiles", None)
-    result.pop("kubevirt_restore_profiles", None)
-    result.pop("storage_admission_used_percent", None)
+    # These offers describe this heartbeat. A restart, disconnect or downgrade
+    # can withdraw them simply by omitting them from the next observation.
+    previous = previous or {}
+    result = {
+        key: value for key, value in previous.items() if key not in HEARTBEAT_FIELDS
+    }
     result.update(reported)
+    unavailable = vm_workload_unavailable(result)
+    if unavailable:
+        for key in VM_OFFERS:
+            result.pop(key, None)
+    if result.get("provider") != previous.get("provider") or unavailable:
+        # Registration-only features belong to the provider that reported them.
+        for key in ("checkpoints", "block_jobs"):
+            if key not in reported or unavailable:
+                result.pop(key, None)
     return result

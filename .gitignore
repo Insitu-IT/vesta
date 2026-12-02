@@ -96,7 +96,11 @@ aws-creds.txt
 agent/gosec-report-*.json
 
 # Locally built agent binaries
-agent/bin/
+/agent/bin/
+/agent/vnbui-agent
+/agent/vnbui-restore
+/agent/vesta-agent
+/agent/vesta-restore
 
 # Local Claude Code harness config (not repo content)
 .claude/settings.local.json

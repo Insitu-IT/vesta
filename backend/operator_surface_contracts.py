@@ -137,44 +137,6 @@ def apply_surface_contracts(document):
         ["rules"],
     )
 
-    # Notification JSONB fields are not constrained by the manual dict handlers.
-    nr = {
-        "id": S,
-        "name": S,
-        "event_type": S,
-        "enabled": nullable(B),
-        "recipients": JSON,
-        "created_at": T,
-    }
-    put("/notifications/rules", "post", obj(nr), "201")
-    nr = {**nr, "notification_type": nullable(S)}
-    put("/notifications/rules", "get", arr(obj(nr)))
-    put(
-        "/notifications/rules/{rule_id}",
-        "get",
-        obj({**nr, "conditions": JSON, "template": nullable(S)}),
-    )
-    put("/notifications/rules/{rule_id}", "put", obj({"message": S, "id": S}))
-    put("/notifications/rules/{rule_id}", "delete", message)
-    nfields = {
-        "name": S,
-        "event_type": S,
-        "enabled": nullable(B),
-        "notification_type": nullable(S),
-        "recipients": JSON,
-        "conditions": JSON,
-        "template": nullable(S),
-    }
-    for path, method in (
-        ("/notifications/rules", "post"),
-        ("/notifications/rules/{rule_id}", "put"),
-    ):
-        body(
-            path,
-            method,
-            nfields,
-            description="Legacy dict input; database constraints apply after decoding.",
-        )
     log = obj(
         {
             "id": S,
@@ -517,55 +479,12 @@ def apply_surface_contracts(document):
             "content": {"application/json": {"schema": patch}},
         }
     put(
-        "/settings/{setting_id}",
-        "put",
-        obj(
-            {
-                "message": S,
-                "setting": obj(
-                    {
-                        "id": S,
-                        "key": S,
-                        "value": {
-                            **nullable(S),
-                            "description": "SMTP password inputs have no value readback.",
-                        },
-                    }
-                ),
-            }
-        ),
-    )
-    body(
-        "/settings/{setting_id}",
-        "put",
-        {"value": JSON},
-        description=(
-            "For a notification preference record, value must be a JSON boolean."
-            " Storage-low email is unavailable. Legacy boolean and integer values"
-            " accept recognized text forms. V3-owned settings and credentials require"
-            " PUT /api/v1/settings/v3."
-        ),
-    )
-    put(
         "/settings/test-s3",
         "post",
         obj({"status": const("ok"), "message": S, "bucket": S, "endpoint": S}),
     )
 
     storage = obj({"total_bytes": INTEGER, "total_gb": N})
-    put(
-        "/stats",
-        "get",
-        obj(
-            {
-                "vms": obj({"total": INTEGER}),
-                "backups": obj(
-                    dict.fromkeys(("total", "running", "completed", "failed"), INTEGER)
-                ),
-                "storage": storage,
-            }
-        ),
-    )
     job = obj(
         {
             "id": S,

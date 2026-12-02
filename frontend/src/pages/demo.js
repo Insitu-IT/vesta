@@ -38,7 +38,8 @@ export async function detectAndStartDemo(root) {
             headers: { 'Content-Type': 'application/json' },
         });
     }
-    if (!current.ok || current.headers.get('X-Vnbui-Environment') !== 'demo') return false;
+    const environment = current.headers.get('X-Vesta-Environment') ?? current.headers.get('X-Vnbui-Environment');
+    if (!current.ok || environment !== 'demo') return false;
     const page = new DemoPage(root);
     await page.mount();
     return true;

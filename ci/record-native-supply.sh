@@ -13,6 +13,10 @@ test "$(rpm -qp --qf '%{FILEDIGESTALGO}' "$rpm_file")" = 8
 rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' "$rpm_file" > "$evidence_dir/nevra.txt"
 rpm -qpl "$rpm_file" > "$evidence_dir/contents.txt"
 rpm -qpR "$rpm_file" > "$evidence_dir/requires.txt"
+if grep -Eq '^(libvirt|python[0-9.]*-libvirt|qemu)' "$evidence_dir/requires.txt"; then
+    echo "Vesta Agent RPM depends on a virtualization runtime" >&2
+    exit 1
+fi
 rpm -qp --dump "$rpm_file" > "$evidence_dir/files.txt"
 sha256sum "$rpm_file" > "$evidence_dir/rpm.sha256"
 sha256sum "$policy_file" > "$evidence_dir/policy.sha256"
@@ -37,6 +41,10 @@ for component in agent restore; do
     test "$actual" = "$expected"
     go version -m "$binary" > "$evidence_dir/$component.go-build.txt"
     readelf -d "$binary" > "$evidence_dir/$component.elf-dynamic.txt"
+    if grep -Eq '\(NEEDED\).*\[libvirt' "$evidence_dir/$component.elf-dynamic.txt"; then
+        echo "Vesta Agent RPM contains a hard-linked libvirt dependency" >&2
+        exit 1
+    fi
 done
 cat > "$evidence_dir/qualification.txt" <<'EOF'
 Exact RPM payload/dependency/Go-build/ELF evidence only. This receipt does not

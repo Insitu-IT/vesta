@@ -111,6 +111,8 @@ def test_fresh_names_and_local_references_agree_across_stages(fresh):
     agent_env = env_of(objects[("Deployment", fresh["agent_namespace"], "vesta-agent")])
     assert agent_env["AGENT_IP_ADDRESS"] == "vesta-agent.vesta-agent.svc"
     assert agent_env["KUBEVIRT_BACKUP_SCRATCH_PVC"] == "vesta-scratch"
+    assert agent_env["TLS_JOURNAL_DIR"] == "/var/lib/vesta/certs"
+    assert "vnbui" not in json.dumps(items).lower()
     scope = json.loads(
         objects[("ConfigMap", fresh["agent_namespace"], "vesta-agent-scope")]["data"][
             "policy.json"
@@ -217,6 +219,15 @@ def test_vesta_hostname_redirect_and_new_restore_account_plan(
     assert not live.calls
 
 
+def test_postgres_brand_only_reserves_new_bootstrap_role_on_fresh_render(fresh):
+    config = {**pg_config(), "owner_role": "vesta_bootstrap"}
+    # Manifests accepted before this name became reserved remain loadable.
+    postgres.validate(config)
+    with pytest.raises(ValueError, match="bootstrap roles must be distinct"):
+        postgres.render(fresh, config)
+    postgres.render({**fresh, "resource_prefix": "vnbui"}, config)
+
+
 @pytest.mark.parametrize("prefix", ["vesta", "vnbui"])
 def test_postgres_names_mounts_service_and_network_policy_agree(fresh, prefix):
     fresh["resource_prefix"] = prefix
@@ -224,6 +235,7 @@ def test_postgres_names_mounts_service_and_network_policy_agree(fresh, prefix):
     ns = fresh["namespace"]
     stateful = objects[("StatefulSet", ns, prefix + "-postgres")]
     service = objects[("Service", ns, stateful["spec"]["serviceName"])]
+    assert env_of(stateful)["POSTGRES_USER"] == prefix + "_bootstrap"
     labels = stateful["spec"]["template"]["metadata"]["labels"]
     assert all(labels.get(k) == v for k, v in service["spec"]["selector"].items())
     for volume in stateful["spec"]["template"]["spec"]["volumes"]:
@@ -376,7 +388,7 @@ def test_optional_projections_attach_to_fresh_vesta_workloads(fresh, tmp_path):
                 env_of(objects[("Deployment", fresh["namespace"], "vesta-backend")])[
                     "LICENSE_KEYS_FILE"
                 ]
-                == "/etc/vnbui/license-keys.json"
+                == "/etc/vesta/license-keys.json"
             )
         else:
             assert trust_resource["metadata"]["name"] not in config_maps

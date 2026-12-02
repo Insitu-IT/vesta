@@ -112,6 +112,13 @@ func Register(cfg *config.Config, vmProvider provider.VMProvider, version string
 		},
 	}
 
+	if cfg.VMWorkloadStatus != "" {
+		reg.Capabilities["vm_workload_status"] = cfg.VMWorkloadStatus
+		reg.Capabilities["vm_workload_available"] = cfg.VMWorkloadStatus == "available"
+	}
+	if cfg.FileWorkloadStatus == "unconfigured" {
+		reg.Capabilities["file_workload_status"] = cfg.FileWorkloadStatus
+	}
 	if cfg.Provider == "kubevirt" {
 		reg.Capabilities["kubevirt_transfer_profiles"] = []string{models.KubevirtTransfer32}
 		reg.Capabilities["kubevirt_native_disk_profiles"] = []string{models.KubevirtNativeDisks}

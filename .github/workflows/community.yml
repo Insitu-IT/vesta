@@ -127,8 +127,8 @@ jobs:
               make build-kubevirt
               go test -tags kubevirt ./...
               export CGO_ENABLED=1
-              go build -trimpath -buildvcs=false -tags libvirt -o /tmp/vesta-agent-libvirt ./cmd/vnbui-agent
-              go test -tags libvirt ./...
+              go build -trimpath -buildvcs=false -tags libvirt,libvirt_dlopen -o /tmp/vesta-agent-libvirt ./cmd/vnbui-agent
+              go test -tags libvirt,libvirt_dlopen ./...
             '
           git diff --exit-code -- agent/contracts/contracts.py
 

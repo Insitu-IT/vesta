@@ -178,12 +178,6 @@ func (e *Executor) StartBackup(req *models.BackupRequest) (*models.BackupProgres
 	return progress, nil
 }
 
-var _ backup.LegacyUploadExecutor = (*Executor)(nil)
-
-func (e *Executor) StartUpload(_, _ string) (*models.BackupProgress, error) {
-	return nil, backup.ErrUploadNotApplicable
-}
-
 func (e *Executor) GetProgress(backupID string) *models.BackupProgress {
 	e.mu.RLock()
 	defer e.mu.RUnlock()

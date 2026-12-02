@@ -12,7 +12,6 @@ import (
 
 	"vnbui/agent/internal/config"
 	"vnbui/agent/internal/filebackup"
-	"vnbui/agent/internal/provider/mock"
 )
 
 type fileBackupProbe struct{ called int }
@@ -78,10 +77,10 @@ func TestMixedAgentVMOutageLeavesFileRoutesAvailable(t *testing.T) {
 	cfg.ObserveControllers(hex.EncodeToString(pin[:]), hex.EncodeToString(pin[:]))
 	probe := &fileBackupProbe{}
 	server := NewServer(cfg, "test", WithTLSConfig(&tls.Config{ClientAuth: tls.RequireAndVerifyClientCert}),
-		WithFileBackupExecutor(probe), WithVMProvider(mock.New()), WithVMAvailability(func() bool { return false }),
+		WithFileBackupExecutor(probe), WithVMAvailability(func() bool { return false }),
 		WithActivationStatus(map[string]string{"managed_file_backups": "available"}))
 	for path, status := range map[string]int{
-		"/api/vms": http.StatusServiceUnavailable, "/api/file-backups/job": http.StatusOK,
+		"/api/backups/job": http.StatusServiceUnavailable, "/api/file-backups/job": http.StatusOK,
 		"/api/health/detailed": http.StatusOK,
 	} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -104,7 +103,7 @@ func TestMixedAgentVMOutageLeavesFileRoutesAvailable(t *testing.T) {
 		}
 	}
 	cold := NewServer(cfg, "test", WithTLSConfig(&tls.Config{ClientAuth: tls.RequireAndVerifyClientCert}), WithFileBackupExecutor(probe), WithVMAvailability(func() bool { return false }))
-	for _, path := range []string{"/api/vms", "/api/backups/accepted", "/api/restores/accepted"} {
+	for _, path := range []string{"/api/backups/accepted", "/api/restores/accepted"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Header.Set("X-Orchestrator-Key", "orchestrator-secret")
 		req.Header.Set("X-Vesta-Agent-ID", "agent-a")
