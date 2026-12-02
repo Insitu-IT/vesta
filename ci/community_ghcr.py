@@ -3,6 +3,7 @@
 
 from dataclasses import dataclass
 import hashlib
+from http.client import IncompleteRead
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -22,7 +25,7 @@ from community_assets import release_assets  # noqa: E402
 REPOSITORY = "Insitu-IT/vesta"
 REPOSITORY_ID = 1473450314
 GITHUB = f"https://github.com/{REPOSITORY}"
-RELEASE_API = f"https://api.github.com/repos/{REPOSITORY}/releases/tags"
+RELEASE_API = f"https://api.github.com/repos/{REPOSITORY}/releases"
 REGISTRY = "ghcr.io"
 PACKAGE_ROOT = "insitu-it/vesta"
 COMPONENTS = ("backend", "frontend", "agent")
@@ -143,9 +146,63 @@ def open_public(url):
     )
 
 
-def get_release(tag, release_id):
-    with open_public(f"{RELEASE_API}/{tag}") as response:
-        data = response.read(MAX_METADATA + 1)
+class MetadataRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise MirrorError("GitHub release metadata redirects are not accepted")
+
+
+def metadata_retry_delay(error, delay):
+    headers = error.headers or {}
+    limited = headers.get("X-RateLimit-Remaining") == "0"
+    if error.code not in {404, 408, 429, 500, 502, 503, 504} and not (
+        error.code == 403 and (limited or "Retry-After" in headers)
+    ):
+        return None
+    try:
+        if "Retry-After" in headers:
+            delay = max(delay, int(headers["Retry-After"]))
+        elif limited and "X-RateLimit-Reset" in headers:
+            delay = max(delay, int(headers["X-RateLimit-Reset"]) - int(time.time()))
+    except ValueError:
+        return None
+    return delay if delay <= 120 else None
+
+
+def get_release(tag, release_id, token=None):
+    # A published event already identifies its release, even if the tag lookup
+    # has not propagated. Dispatch resolves the tag once, then rechecks by ID.
+    require(
+        isinstance(tag, str) and TAG.fullmatch(tag), "Expected a stable release tag"
+    )
+    require(
+        release_id is None
+        or (type(release_id) is int and release_id > 0),  # noqa: E721
+        "Invalid release ID",
+    )
+    ref = f"tags/{tag}" if release_id is None else str(release_id)
+    request = Request(
+        f"{RELEASE_API}/{ref}",
+        headers={
+            "User-Agent": "Vesta-Community-GHCR/1",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    if token:
+        request.add_unredirected_header("Authorization", "Bearer " + token)
+    opener = build_opener(MetadataRedirect())
+    for delay in (2, 5, None):
+        try:
+            with opener.open(request, timeout=60) as response:
+                data = response.read(MAX_METADATA + 1)
+            break
+        except HTTPError as error:
+            error.close()
+            if delay is None or (delay := metadata_retry_delay(error, delay)) is None:
+                raise
+        except (URLError, TimeoutError, ConnectionError, IncompleteRead):
+            if delay is None:
+                raise
+        time.sleep(delay)
     require(len(data) <= MAX_METADATA, "GitHub release metadata exceeds the size limit")
     release = json.loads(data)
     require(
@@ -572,43 +629,63 @@ def promote(registry, root, tag, images, verify_write=False):
 
 
 def main():
-    token = os.environ.pop("VESTA_GHCR_TOKEN", "")
-    require(bool(token), "The GitHub Actions registry token is required")
-    event = read_json(Path(os.environ["GITHUB_EVENT_PATH"]))
-    tag, release_id, expected_commit, verify_write = select_event(event, os.environ)
-    release = get_release(tag, release_id)
-    with tempfile.TemporaryDirectory(prefix="vesta-ghcr-") as temporary:
-        root = Path(temporary)
+    stage = "Workflow event"
+    try:
+        token = os.environ.pop("VESTA_GHCR_TOKEN", "")
+        require(bool(token), "The GitHub Actions registry token is required")
+        event = read_json(Path(os.environ["GITHUB_EVENT_PATH"]))
+        tag, release_id, expected_commit, verify_write = select_event(event, os.environ)
+        stage = "Initial release metadata"
+        release = get_release(tag, release_id, token)
         assets = select_assets(release, tag)
-        checksums, signature, kit = assets
-        checksums = download(checksums, root)
-        signature = download(signature, root)
-        verify_signature(checksums, signature, root)
-        verify_signed_kit_asset(checksums, kit)
-        repo = root / "git"
-        repo.mkdir()
-        git(repo, "init", "--bare", "--template=")
-        ref = f"refs/tags/{tag}"
-        git(
-            repo,
-            "fetch",
-            "--quiet",
-            "--depth=1",
-            "--no-tags",
-            GITHUB + ".git",
-            f"{ref}:{ref}",
-        )
-        commit, tree = source_tree_digest(repo, tag, expected_commit)
-        archive = download(kit, root)
-        images = verify_kit(archive, root, tag, tree)
-        current = get_release(tag, release["id"])
-        require(
-            select_assets(current, tag) == assets,
-            "Release assets changed during verification",
-        )
-        print(f"Verified signed Community kit for {tag} at {commit}")
-        registry = Registry(root / "auth.json", os.environ["GITHUB_ACTOR"], token)
-        promote(registry, root, tag, images, verify_write)
+        with tempfile.TemporaryDirectory(prefix="vesta-ghcr-") as temporary:
+            root = Path(temporary)
+            checksums, signature, kit = assets
+            stage = "Public checksum download"
+            checksums = download(checksums, root)
+            stage = "Public signature download"
+            signature = download(signature, root)
+            stage = "Signed checksum verification"
+            verify_signature(checksums, signature, root)
+            verify_signed_kit_asset(checksums, kit)
+            stage = "Public tagged source"
+            repo = root / "git"
+            repo.mkdir()
+            git(repo, "init", "--bare", "--template=")
+            ref = f"refs/tags/{tag}"
+            git(
+                repo,
+                "fetch",
+                "--quiet",
+                "--depth=1",
+                "--no-tags",
+                GITHUB + ".git",
+                f"{ref}:{ref}",
+            )
+            commit, tree = source_tree_digest(repo, tag, expected_commit)
+            stage = "Public offline kit download"
+            archive = download(kit, root)
+            stage = "Signed OCI verification"
+            images = verify_kit(archive, root, tag, tree)
+            stage = "Final release metadata"
+            current = get_release(tag, release["id"], token)
+            require(
+                select_assets(current, tag) == assets,
+                "Release assets changed during verification",
+            )
+            print(f"Verified signed Community kit for {tag} at {commit}")
+            stage = "GHCR authentication"
+            registry = Registry(root / "auth.json", os.environ["GITHUB_ACTOR"], token)
+            stage = "GHCR publication"
+            promote(registry, root, tag, images, verify_write)
+    except MirrorError as error:
+        # Controller validation errors already use safe messages.
+        raise MirrorError(f"{stage}: {error}") from None
+    except HTTPError as error:
+        raise MirrorError(f"{stage} failed (HTTP {error.code})") from None
+    except Exception as error:
+        # Transport errors can include signed redirect URLs or response bodies.
+        raise MirrorError(f"{stage} failed ({type(error).__name__})") from None
 
 
 if __name__ == "__main__":
@@ -617,14 +694,3 @@ if __name__ == "__main__":
         main()
     except MirrorError as error:
         sys.exit(str(error))
-    except (
-        KeyError,
-        OSError,
-        ValueError,
-        TypeError,
-        tarfile.TarError,
-        subprocess.SubprocessError,
-    ):
-        sys.exit(
-            "Could not verify or publish the signed Community release; check release metadata and access"
-        )
